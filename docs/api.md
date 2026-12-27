@@ -8,10 +8,10 @@ Request and response types match `backend/app/api.py` and `frontend/src/lib/api.
 
 | Method | Route | Description |
 |---|---|---|
-| `GET` | `/api/status` | Returns masked `provider` status and `defaultFolder`. |
+| `GET` | `/api/status` | Returns masked `provider` status (`llm`, `image` endpoints) and `defaultFolder`. |
 | `GET` | `/api/settings` | Same as `/api/status`. |
-| `PUT` | `/api/settings` | Updates `defaultFolder` and/or `provider` (`providerMode`, `apiBase`, `apiKey`, `clearApiKey`, `imageModel`, `imageEditModel`, `textModel`, `multiImageEdit`). Omitting `apiKey` preserves the stored key; setting `clearApiKey: true` clears it back to `.env`. |
-| `POST` | `/api/provider/models` | Queries the provider's `/models` (with `/v1/models` fallback) using saved settings or request overrides (`providerMode`, `apiBase`, `apiKey`). Returns `{ endpoint, total, imageModels, textModels, allModels }`. |
+| `PUT` | `/api/settings` | Updates `defaultFolder` and/or `provider` endpoints (`llm`, `image`). Omitting `apiKey` preserves the stored key; `clearApiKey: true` resets it to `.env`. |
+| `POST` | `/api/provider/models` | Probes `/models` (with `/v1/models` fallback) using saved settings or overrides. Returns `{ endpoint, total, imageModels, textModels, allModels }`. |
 | `POST` | `/api/provider/test` | Runs a live connectivity check for `kind: "text" \| "image"`. |
 
 ## Quick Create & Prompt Enhance
@@ -26,47 +26,50 @@ Request and response types match `backend/app/api.py` and `frontend/src/lib/api.
 
 Node types: `kol` (**KOL Reference**, 1–3 photos), `product` (**Product Reference**, 1–5 photos), `image` (**Reference Image**), `promptPlan` (**Prompt Engine**), `generate` (**Image Generator**), `removeBackground` (**Cutout**), `video3d` (**3D Video**), `note` (**Note**).
 
-Starter keys for `POST /api/workflows`: `social_set` (**Social Campaign · KOL + Product**, 1 Banner `16:9` + 4 Square `1:1`), `video_3d` (**3D Video Promo Reel**), `combine`, `cutout`, `blank`.
+Starter keys for `POST /api/workflows`: `social_set`, `video_3d`, `combine`, `cutout`, `blank`.
 
 | Method | Route | Description |
 |---|---|---|
 | `GET` | `/api/workflows` | Lists saved workflows with node count, cover thumbnail, and last run summary. |
 | `POST` | `/api/workflows` | Creates a workflow from `starter` or an explicit `graph`. |
 | `GET` | `/api/workflows/{id}` | Returns the full workflow (`id`, `name`, `graph`, `folder`, `createdAt`, `updatedAt`). |
-| `PUT` / `PATCH` | `/api/workflows/{id}` | Updates `name`, `graph`, and/or `folder`. Both `PUT` and `PATCH` are accepted. |
+| `PUT` / `PATCH` | `/api/workflows/{id}` | Updates `name`, `graph`, and/or `folder`. |
 | `DELETE` | `/api/workflows/{id}` | Deletes the workflow (`204`). |
 | `POST` | `/api/workflows/{id}/duplicate` | Duplicates the workflow. |
-| `GET` | `/api/workflows/{id}/export` | Exports JSON with `"format": "wiseai-studio.workflow"`, `version: 1`, `name`, `graph`, `folder`, `assets`. |
-| `POST` | `/api/workflows/import` | Imports a workflow export (accepts both `"wiseai-studio.workflow"` and legacy `"image-studio.workflow"`). |
-| `POST` | `/api/workflows/{id}/run` | Validates slots/inputs and starts a workflow run. Returns `{ runId }`, or `400` if any `Generate` node references a `Prompt N` slot exceeding `promptPlan.data.count`. |
+| `GET` | `/api/workflows/{id}/export` | Exports JSON (`"format": "wiseai-studio.workflow"`, `version: 1`, `name`, `graph`, `folder`, `assets`). |
+| `POST` | `/api/workflows/import` | Imports an exported workflow JSON (accepts legacy `"image-studio.workflow"`). |
+| `POST` | `/api/workflows/{id}/run` | Validates slots/inputs and starts a workflow run. Returns `{ runId }`. |
 
 ## Runs & Events
 
 | Method | Route | Description |
 |---|---|---|
-| `GET` | `/api/runs?limit=60` | Lists runs (newest first). `total`/`done` count **only output images** (not `promptPlan` nodes). `current` includes `{ nodeId, nodeType, step, steps }`. |
-| `GET` | `/api/runs/{id}` | Returns run summary, graph snapshot, folder, and per-node states (including `result` JSON for `promptPlan` nodes). |
+| `GET` | `/api/runs?limit=60` | Lists runs (newest first). `total`/`done` count output images/videos only. |
+| `GET` | `/api/runs/{id}` | Returns run summary, graph snapshot, folder, and per-node states. |
 | `POST` | `/api/runs/{id}/cancel` | Cancels an active run (`204`). |
-| `POST` | `/api/runs/{id}/retry` | Reruns the run's graph (`fresh: false` reuses completed outputs and `promptPlan` results; `fresh: true` regenerates everything). |
+| `POST` | `/api/runs/{id}/retry` | Reruns the graph (`fresh: false` reuses completed outputs; `fresh: true` regenerates everything). |
 | `DELETE` | `/api/runs/{id}` | Deletes one run (`204`). Cancels first if active. |
-| `DELETE` | `/api/runs` | Deletes all finished runs (`status NOT IN ('queued', 'running')`). Returns `{ deleted }`. Active runs are never touched. |
-| `GET` | `/api/events` | Server-Sent Events stream (`provider`, `run`, `node`, `preview` events). |
+| `DELETE` | `/api/runs` | Deletes all finished runs (`status NOT IN ('queued', 'running')`). Returns `{ deleted }`. |
+| `GET` | `/api/events` | Server-Sent Events stream (`provider`, `run`, `node`, `preview`, `video3d` events). |
 
-## Video Studio (3D Studio Motion)
+## Video Studio (`3D Studio Motion`)
+
+Single style preset: **`editorial` (`3D Studio Motion`)**. Default frame rate: **`30 fps`**. Audio output: **`48 kHz` stereo AAC (`192k`, `-16 LUFS`)**.
 
 | Method | Route | Description |
 |---|---|---|
-| `GET` | `/api/video3d/presets` | Returns the single pure-code `editorial` (**3D Studio Motion**) preset, `voices`, `bgmOptions`, and runtime availability (`ttsAvailable`, `playwrightAvailable`, `ffmpegAvailable`). |
+| `GET` | `/api/video3d/presets` | Returns the `editorial` preset, available local `voices` (10 KorvaTTS voices + `none`), `bgmOptions`, and runtime availability (`ttsAvailable`, `playwrightAvailable`, `ffmpegAvailable`). |
+| `POST` | `/api/video3d/tts-preview` | Synthesizes a short live MP3 audition sample via local KorvaTTS (`{ voice, rate, text? }`). |
 | `GET` | `/api/video3d` | Lists saved video projects (newest updated first). |
-| `POST` | `/api/video3d` | Creates a new video project (all legacy style ids such as `"stickman_light"` or `"hybrid"` normalize to `"editorial"`; includes `voice`, `voiceRate`, `bgm`, `hud`, `captions`). |
-| `GET` | `/api/video3d/{id}` | Returns project details, storyboard `script`, `sceneCode`, audio/HUD settings, attached `assets`, and preview/video URLs. |
-| `PATCH` | `/api/video3d/{id}` | Updates idea, style, aspect, duration, fps, voice, voiceRate, bgm, hud, assets, script, sceneCode, captions, or output folder. |
+| `POST` | `/api/video3d` | Creates a new video project (`style: "editorial"`, `aspect`, `duration`, `fps` default `30`, `voice` default `"korva:hoang_nam"`, `voiceRate` default `"+0%"`, `bgm` default `"ambient"`, `hud: false`, `captions: false`). |
+| `GET` | `/api/video3d/{id}` | Returns project details, storyboard `script` (each scene supports optional sanitized `svg`), audio settings, attached `assets`, and preview/video URLs. |
+| `PATCH` | `/api/video3d/{id}` | Updates idea, style, aspect, duration, fps, voice, voiceRate, bgm, hud, assets, script, captions, or output folder. |
 | `DELETE` | `/api/video3d/{id}` | Deletes a video project and its workspace (`204`). Pass `?delete_video=true` to also delete its rendered `.mp4`. |
-| `POST` | `/api/video3d/{id}/script` | Auto-generates an editable storytelling storyboard (`hook`, `architecture`, `steps`, `compare`, `example`, `chart`, `proof`) with `eyebrow`, `subtitle`, `badge`, `voiceover`, & `items` via LLM API. Fetches GitHub repo metadata + README when a GitHub URL is present. |
+| `POST` | `/api/video3d/{id}/script` | Auto-generates an editable storytelling storyboard (`hook`, `architecture`, `steps`, `compare`, `example`, `chart`, `proof`) including compact topic-matched animated `svg` illustrations (`max_tokens`: `9000` / `12000`). Fetches GitHub repo metadata + README when a URL is present. |
 | `POST` | `/api/video3d/{id}/audio` | Uploads a custom MP3/WAV/M4A/AAC/OGG background music track (`bgm: "custom"`). |
-| `POST` | `/api/video3d/{id}/generate` | Builds the pure-code light-mode **3D Studio Motion** workspace (dedicated high-DPI 3D isometric Canvas viewport, directional studio lighting, Painter's-algorithm depth sorting, animated Stickman narrator, no top timeline, no bottom subtitles) with embedded local Inter Variable fonts, validates in Playwright Chromium, and creates a 5-frame contact sheet. |
-| `POST` | `/api/video3d/{id}/render` | Synthesizes cloud TTS voiceover with broadcast MC mastering (warm chest EQ, de-ess, compression) + upgraded FFmpeg SFX (`impact`, `whoosh`, `pop`, `tick`, `chime`, `ding`), mixes ducked Cinematic/Upbeat BGM (`-16 LUFS`), encodes MP4 via JPEG pipe, and streams live `video3d` SSE events. |
-| `GET` | `/api/video3d/{id}/scene/{file_path}` | Safely serves `case/*`, `assets/*`, and `vendor/three.module.js` for the interactive iframe preview. |
+| `POST` | `/api/video3d/{id}/generate` | Writes the light-mode workspace (`case/index.html`, `case/host.js`), validates in Playwright Chromium, and generates `first_frame.png` + `preview.png` contact sheet. |
+| `POST` | `/api/video3d/{id}/render` | Synthesizes voiceover (SHA-256 disk-cached, single ephemeral `korva_worker` batch, live progress `4% → 18%`), generates SFX + BGM, encodes `30 fps` H.264 MP4 (`CRF 19`, 2 FFmpeg threads), muxes **`48 kHz` stereo AAC (`-16 LUFS`)**, and publishes `video3d` SSE events. |
+| `GET` | `/api/video3d/{id}/scene/{file_path}` | Safely serves `case/*` and `assets/*` for the sandboxed iframe preview (`X-Frame-Options: SAMEORIGIN`). |
 
 ## Assets, Folders & Files
 
@@ -82,8 +85,8 @@ Starter keys for `POST /api/workflows`: `social_set` (**Social Campaign · KOL +
 | `PATCH` | `/api/folders/{id}` | Renames or pins/unpins a folder. |
 | `DELETE` | `/api/folders/{id}` | Forgets a saved folder (`204`). |
 | `GET` | `/api/folders/images` | Lists paginated images inside a folder. |
-| `POST` | `/api/files/trash` | Moves an image into the 30-day trash. |
-| `POST` | `/api/files/restore` | Restores a trashed image. |
-| `GET` | `/api/files/info?path=...` | Returns stored PNG metadata for an image. |
-| `GET` | `/api/file?path=...` | Streams the full image file. |
+| `POST` | `/api/files/trash` | Moves a file into the 30-day trash. |
+| `POST` | `/api/files/restore` | Restores a trashed file. |
+| `GET` | `/api/files/info?path=...` | Returns stored PNG metadata. |
+| `GET` | `/api/file?path=...` | Streams an image or MP4 file. |
 | `GET` | `/api/thumb?path=...` | Streams a cached thumbnail. |

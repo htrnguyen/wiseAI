@@ -5,27 +5,22 @@
 <h1 align="center">WiseAI Studio</h1>
 
 <p align="center">
-  A local-first image studio powered by your own <b>Custom API Key</b> via <b>LiteLLM</b>.<br>
-  Create and edit images, chain steps on a workflow canvas, track runs, and browse local folders.<br>
-  No local GPU or model downloads required.
+  A local-first AI creative studio for <b>image generation</b>, <b>node workflows</b>, and <b>pure-code 3D Studio Motion videos</b>.<br>
+  Powered by your own <b>Custom API Key</b> via <b>LiteLLM</b> + on-demand local <b>KorvaTTS</b> (zero idle RAM/CPU).
 </p>
 
 ## What it does
 
-- **Create from a prompt.** Choose aspect ratio (including `4:5`), `1K`/`2K`, quality (`fast`/`standard`/`best`), up to 4 variations, transparency, and optional avoid notes.
-- **Edit and combine images.** Attach up to 10 images by drag-and-drop, paste, or picker. Multiple references are combined into a single contact sheet by default (or sent directly when multi-image edit is enabled).
-- **Remove background & Mark area.** Cut subjects out as transparent PNGs or paint regions to guide edits.
-- **Improve prompts.** Rewrite short ideas into detailed prompts using any LiteLLM-supported text/vision model.
-- **Workflows Canvas.** Connect **Image**, **Generate**, **Remove background**, and **Note** nodes into reusable DAG pipelines, with import/export and retry/resume.
-- **Activity & Library.** Follow live run progress over SSE, inspect generated PNG metadata, and browse saved folders with 30-day Trash & Undo.
-- **Multi-provider Custom API Key.** Powered by [LiteLLM](https://github.com/BerriAI/litellm): supports OpenAI, Google Gemini, OpenRouter, Azure OpenAI, LiteLLM Proxy, and custom OpenAI-compatible gateways.
-
-## Configure your API key
-
-You can configure your API provider in either place:
-
-1. **In the Web UI (recommended):** click the status dot at the bottom-left of the rail → **Configure API…**, enter your **Provider mode**, optional **API Base URL**, **API Key**, and **Model IDs**, then click **Save & Test**. Keys are stored locally in SQLite on the backend and never sent back to the browser in plaintext.
-2. **In `.env` (optional defaults):** copy `.env.example` to `.env` and fill in `STUDIO_API_KEY`, `STUDIO_API_BASE`, `STUDIO_IMAGE_MODEL`, `STUDIO_IMAGE_EDIT_MODEL`, and `STUDIO_TEXT_MODEL`. UI settings override `.env` defaults when set.
+- **Create & Edit Images.** Generate from text or up to 10 reference images (drag, paste, or picker). Choose aspect ratio (`9:16`, `4:5`, `1:1`, `16:9`), `1K`/`2K`, quality (`fast`/`standard`/`best`), up to 4 variations, transparency, and avoid notes.
+- **Remove Background & Mark Area.** Cut subjects out as transparent PNGs or brush regions to guide targeted edits.
+- **Prompt Enhance.** Turn short ideas into detailed, structure-preserving prompts with any LiteLLM-supported text/vision model.
+- **Workflows Canvas.** Chain **KOL Reference**, **Product Reference**, **Reference Image**, **Prompt Engine**, **Image Generator**, **Cutout**, **3D Video**, and **Note** nodes into reusable DAG pipelines with export/import and retry/resume.
+- **Video Studio (`3D Studio Motion`).** One unified, zero-cost (`$0` visual) pure-code video engine running at **`30 fps`** in crisp Light Mode (`#faf9f6`, no top timeline, no bottom subtitles):
+  - **Topic-matched animated SVGs (`sc.svg`)**: every scene illustrates the exact product/concept being spoken (`float`, `bob`, `steam`, `pour`, `pulse`, `spin`, `tilt`, `sway`, `pop`, `slide-up`, `grow-y`, `draw`).
+  - **Softbox 3D Canvas fallback**: deterministic right-handed isometric/perspective 3D scenes with directional linear-gradient shading, specular rim highlights, and spring easing.
+  - **Expressive Stickman narrator** + **Broadcast MC vocal mastering** (`48 kHz` stereo AAC, `-16 LUFS`, per-scene SHA-256 TTS disk caching, single local KorvaTTS batch worker) + **Cinematic / Upbeat BGM** + synced **SFX**.
+- **Activity & Library.** Live SSE progress tracking, run retry/cancel, **Clear finished**, PNG metadata viewer, folder browser, and 30-day Trash & Undo.
+- **Unified 2-Endpoint API Modal (`LLM · Image`).** Configure any OpenAI-compatible gateway, OpenAI, Google Gemini, OpenRouter, or Azure separately per capability, with 1-click **Copy URL & Key**, **Load models**, and live tests.
 
 ## Quick start
 
@@ -35,6 +30,15 @@ You can configure your API provider in either place:
 
 Then open **http://127.0.0.1:8989**.
 
+## Configure your API keys
+
+1. **In the Web UI (recommended):** click **API** at the bottom-left rail to open the 2-tab modal (**LLM**, **Image**).
+   - **LLM** — text/vision model for prompt planning, script generation, and safety audits.
+   - **Image** — image generation model, optional edit model, and **Parallel tasks**.
+   - Voiceover uses built-in **local KorvaTTS** (`44.1 kHz`, 10 consistent Vietnamese voices, zero idle RAM/CPU, cached once under `./data/runtime/models/huggingface`) with **no API key required**.
+   - Keys are stored locally in SQLite (`./data/runtime/app/studio.db`) and always masked in API responses and SSE events.
+2. **In `.env` (optional fallback defaults):** copy `.env.example` to `.env`. UI settings always override `.env`.
+
 ## Commands
 
 | Command | Action |
@@ -42,35 +46,34 @@ Then open **http://127.0.0.1:8989**.
 | `./studio setup` | Create optional `.env` from `.env.example`, build and start Docker app |
 | `./studio start` | Rebuild and start the Docker app |
 | `./studio stop` | Stop the app |
-| `./studio status` | Check if the app is running and whether an API key is configured |
+| `./studio status` | Check health and whether an API key is configured |
+| `./studio local` | Run natively with `backend/.venv` (no Docker RAM overhead) |
 | `./studio logs` | Follow container logs |
 | `./studio open` | Open `http://127.0.0.1:8989` in your browser |
 
-## Security, storage & privacy
+## Documentation
 
-- The server binds to `127.0.0.1:8989`, enforces loopback `Host` headers, blocks cross-site mutations, and sets `frame-ancestors 'none'`.
-- Default Docker storage is isolated inside the repository:
-  - `outputs/` (`STUDIO_DEFAULT_FOLDER`) — saved generated images.
-  - `data/runtime/` (`STUDIO_RUNTIME_DIR`) — SQLite database (`app/studio.db`), uploads (`app/uploads`), thumbnails (`app/thumbs`), and 30-day trash (`trash`).
-- API keys stay on the backend (`SQLite` or `.env`) and are masked in all status/settings responses and SSE events.
-- Prompts and attached reference images are sent to your configured API provider and may incur charges.
+| Guide | Contents |
+|---|---|
+| [docs/product.md](docs/product.md) | Every screen, Video Studio workflow, controls, and shortcuts |
+| [docs/setup.md](docs/setup.md) | Docker & native setup, 3-tab API setup, CPU/RAM tuning, troubleshooting |
+| [docs/architecture.md](docs/architecture.md) | Code map, 3D/SVG video engine, TTS cache, DAG executor, security |
+| [docs/api.md](docs/api.md) | Full HTTP & SSE API reference |
 
 ## Development checks
 
 ```sh
 make setup-dev   # Install backend dev tools (ruff, mypy, httpx) and frontend deps
-make check       # Run syntax, lint, typecheck, unit tests, and frontend build
+make format      # Format backend Python code with ruff format
+make check       # Run syntax, ruff, mypy, unit tests, tsc --noEmit, and vite build
 ```
 
-Individual targets:
+## Security & storage
 
-- `make format` — format backend Python code with `ruff format`
-- `make check-syntax` — Python `compileall`, `bash -n studio`, JSON config syntax, and `docker compose config -q`
-- `make lint-backend` — `ruff check` and `ruff format --check` on `backend/app` and `backend/tests`
-- `make typecheck-backend` — `mypy` on `backend/app` and `backend/tests`
-- `make test-backend` — `python -m unittest discover -s tests -v`
-- `make typecheck-frontend` — `npm run typecheck` (`tsc --noEmit`)
-- `make build-frontend` — `npm run build`
+- Server binds to `127.0.0.1:8989`, enforces loopback `Host` headers, blocks cross-site mutations, and sets `frame-ancestors 'none'` (except `SAMEORIGIN` on sandboxed video preview iframes).
+- All data stays inside the workspace by default:
+  - `outputs/` — generated PNGs and rendered MP4 videos.
+  - `data/runtime/` — SQLite DB (`app/studio.db`), uploads, thumbnails, video workspaces & TTS clip cache (`app/video3d/`), on-demand KorvaTTS weights (`models/huggingface/`), and 30-day trash.
 
 ## License
 

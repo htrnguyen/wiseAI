@@ -798,12 +798,11 @@ class ProviderClientAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fim.size, (1600, 1200))
         self.assertTrue(fim_bytes)
 
-    def test_three_endpoint_config_routing_and_copy_key_from(self) -> None:
-        from app import tts
+    def test_two_endpoint_config_routing_and_copy_key_from(self) -> None:
         from app.provider import build_litellm_kwargs, classify_models, load_provider_config, public_status
 
         classified = classify_models(["gpt-4o-mini", "gpt-image-2", "Speakvela/ElevenLabs-TTS-5K-Character"])
-        self.assertEqual(classified["ttsModels"], ["Speakvela/ElevenLabs-TTS-5K-Character"])
+        self.assertNotIn("ttsModels", classified)
         self.assertEqual(classified["imageModels"], ["gpt-image-2"])
         self.assertEqual(classified["textModels"], ["gpt-4o-mini"])
 
@@ -823,12 +822,6 @@ class ProviderClientAsyncTests(unittest.IsolatedAsyncioTestCase):
                     "editModel": "",
                     "maxConcurrency": 4,
                 },
-                "tts": {
-                    "apiBase": "https://api.xah.io/v1",
-                    "apiKey": "sk-tts-secret-3333",
-                    "model": "Speakvela/ElevenLabs-TTS-5K-Character",
-                    "voice": "onyx",
-                },
             }
         )
         cfg = load_provider_config()
@@ -838,24 +831,17 @@ class ProviderClientAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(llm_kw["api_key"], "sk-llm-secret-1111")
         self.assertEqual(img_kw["api_base"], "https://img.example.com/v1")
         self.assertEqual(img_kw["api_key"], "sk-img-secret-2222")
-        self.assertEqual(tts.get_ckey_tts_secret_config()["apiKey"], "sk-tts-secret-3333")
 
-        # Server-side copyKeyFrom copies saved LLM key to image & tts without exposing raw secrets.
-        save_provider_config(
-            {
-                "image": {"copyKeyFrom": "llm"},
-                "tts": {"copyKeyFrom": "llm"},
-            }
-        )
+        # Server-side copyKeyFrom copies saved LLM key to image without exposing raw secrets.
+        save_provider_config({"image": {"copyKeyFrom": "llm"}})
         cfg2 = load_provider_config()
         self.assertEqual(cfg2.api_key, "sk-llm-secret-1111")
-        self.assertEqual(tts.get_ckey_tts_secret_config()["apiKey"], "sk-llm-secret-1111")
         pub = public_status(cfg2)
         pub_json = json.dumps(pub)
         self.assertNotIn("sk-llm-secret-1111", pub_json)
+        self.assertEqual(set(pub["endpoints"].keys()), {"llm", "image"})
         self.assertEqual(pub["endpoints"]["llm"]["apiKeyPreview"], "sk-•••1111")
         self.assertEqual(pub["endpoints"]["image"]["apiKeyPreview"], "sk-•••1111")
-        self.assertEqual(pub["endpoints"]["tts"]["apiKeyPreview"], "sk-•••1111")
 
 
 if __name__ == "__main__":

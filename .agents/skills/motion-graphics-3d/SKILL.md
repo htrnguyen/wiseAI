@@ -9,7 +9,9 @@ Apply these standards whenever editing `backend/app/video3d_template.py`, `backe
 
 ## 1. Motion Fluidity (Zero Snapping)
 - **Baseline frame rate**: default to `30 fps` (`24 fps` remains selectable for fast drafts).
-- **Capture & encode quality**: MJPEG pipe `quality=92`, H.264 `crf=19` (`yuv420p`, `+faststart`) for crisp anti-aliased edges and band-free gradients.
+- **Capture & encode quality**: MJPEG pipe `quality=92`, H.264 `crf=19` (`yuv420p`, `+faststart`), **`48 kHz` stereo AAC** (`aresample=48000`, `-ar 48000`, `-ac 2`, `192k`) for universal mobile/social playback.
+- **Topic-matched animated SVGs (`sc.svg`)**: prefer bespoke sanitized `<svg viewBox="0 0 600 400">` illustrations depicting the exact spoken object using `data-anim="float|bob|steam|pour|pulse|spin|tilt|sway|pop|slide-up|grow-y|draw"` (`shape-rendering: geometricPrecision`); keep each SVG compact (`<= 1,800 chars`) and fall back to the softbox 3D Canvas when `svg` is omitted.
+- **TTS caching & concurrency**: SHA-256 disk-cache per-scene clips (`clip_<hash>.mp3`) so unchanged lines cost `$0` / `0s`; run API TTS (`ckey:`, `vieneu:`, `elevenlabs:`) with `Semaphore(3)` and 1 transient retry while keeping `edge-tts` sequential to avoid 1006 throttling.
 - **Continuous state transitions**: never toggle colors, elevation, rings, or opacity with discrete booleans like `lit = i === activeStep`. Always use `smoothActive(lt, idx, count, stepDur, allAfter)` (`0..1`) and interpolate position with `lerp` and color with `lerpHex`.
 - **Natural physics curves**:
   - Entrances: `easeOutQuint` (smooth deceleration) or `easeSpring` (gentle damped overshoot without harsh bounce).

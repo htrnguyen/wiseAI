@@ -15,21 +15,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import config, db, executor, main, starters, tts, video3d
-
-
-def _sample_scene_js(label: str = "hero") -> str:
-    return (
-        "export function createScene({ THREE, scene, camera }) {\n"
-        f"  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());\n"
-        f"  mesh.name = '{label}';\n"
-        "  scene.add(mesh);\n"
-        "  return function update(t) {\n"
-        "    mesh.rotation.y = t * 0.8;\n"
-        "    camera.lookAt(0, 0, 0);\n"
-        "  };\n"
-        "}\n"
-    )
+from app import config, db, executor, korva_worker, main, starters, tts, video3d
 
 
 class Video3DEngineTests(unittest.TestCase):
@@ -52,14 +38,6 @@ class Video3DEngineTests(unittest.TestCase):
         path = Path(self.tmp.name) / name
         Image.new("RGB", size, (30, 120, 220)).save(path, "PNG")
         return path
-
-    def test_extract_scene_code_and_rejects_imports(self) -> None:
-        raw = f"<think>plan</think>\n```javascript\n{_sample_scene_js()}\n```"
-        self.assertIn("export function createScene", video3d.extract_scene_code(raw))
-        with self.assertRaises(ValueError):
-            video3d.extract_scene_code("import * as THREE from 'three';\nexport function createScene() {}")
-        with self.assertRaises(ValueError):
-            video3d.extract_scene_code("console.log('missing')")
 
     def test_generate_script_normalizes_scenes(self) -> None:
         mock_reply = json.dumps(
@@ -91,13 +69,13 @@ class Video3DEngineTests(unittest.TestCase):
         ws = video3d.workspace_dir("proj1")
         video3d.write_scene_workspace(
             ws,
-            code=_sample_scene_js(),
-            settings={"width": 720, "height": 1280, "fps": 24, "frames": 96, "style": "editorial"},
-            scenes=[{"index": 1, "title": "Intro", "layout": "hook", "start": 0, "end": 4, "imageKey": "img_0"}],
+            settings={"width": 720, "height": 1280, "fps": 30, "frames": 120, "style": "editorial"},
+            scenes=[{"index": 1, "title": "Intro", "layout": "hook", "start": 0, "end": 4}],
             asset_paths=[img],
         )
         self.assertTrue((ws / "case" / "index.html").is_file())
-        self.assertTrue((ws / "case" / "scene.js").is_file())
+        self.assertTrue((ws / "case" / "host.js").is_file())
+        self.assertFalse((ws / "case" / "scene.js").exists())
         self.assertTrue((ws / "assets" / "img_0.png").is_file())
         html = (ws / "case" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn('id="topbar"', html)
@@ -113,6 +91,8 @@ class Video3DEngineTests(unittest.TestCase):
         host_js = (ws / "case" / "host.js").read_text(encoding="utf-8")
         self.assertIn("render3DScene", host_js)
         self.assertIn("animateSceneSvg", host_js)
+        self.assertIn("'grow-y'", host_js)
+        self.assertIn("'draw'", host_js)
         self.assertIn("drawIsoBox", host_js)
         self.assertIn("render3DHook", host_js)
         self.assertIn("render3DArchitecture", host_js)
@@ -173,26 +153,30 @@ class Video3DEngineTests(unittest.TestCase):
         llm_mock.assert_not_awaited()
         self.assertEqual(calls, 1)
         self.assertTrue(res["validated"])
-        self.assertIn("export function createScene", res["code"])
 
     def test_video3d_api_crud_and_scene_traversal_blocked(self) -> None:
         with TestClient(main.app, base_url="http://127.0.0.1:8989") as client:
             presets = client.get("/api/video3d/presets")
             self.assertEqual(presets.status_code, 200)
-            preset_ids = [p["id"] for p in presets.json()["presets"]]
+            preset_body = presets.json()
+            preset_ids = [p["id"] for p in preset_body["presets"]]
             self.assertEqual(preset_ids, ["editorial"])
-            self.assertTrue(any(v["id"] == "en-US-AndrewMultilingualNeural" for v in presets.json()["voices"]))
-            self.assertIn("ttsAvailable", presets.json())
+            self.assertNotIn("ttsConfig", preset_body)
+            self.assertEqual(preset_body["voices"][0]["id"], "korva:hoang_nam")
+            self.assertEqual(len(preset_body["voices"]), 11)
+            self.assertTrue(all(v["id"].startswith("korva:") or v["id"] == "none" for v in preset_body["voices"]))
+            self.assertIn("ttsAvailable", preset_body)
+            self.assertIn(client.get("/api/video3d/tts-config").status_code, (404, 405))
+            self.assertIn(client.post("/api/video3d/tts-models", json={}).status_code, (404, 405))
 
             created = client.post("/api/video3d", json={"name": "Demo Editorial", "idea": "1% habit rule"})
             self.assertEqual(created.status_code, 201)
             pid = created.json()["id"]
             self.assertEqual(created.json()["style"], "editorial")
 
-            # Legacy style id normalizes cleanly to editorial.
+            # Legacy style id is rejected by strict API schema (DB rows still normalize via normalize_style).
             legacy = client.patch(f"/api/video3d/{pid}", json={"style": "stickman_light"})
-            self.assertEqual(legacy.status_code, 200)
-            self.assertEqual(legacy.json()["style"], "editorial")
+            self.assertEqual(legacy.status_code, 422)
 
             mock_script = json.dumps(
                 {
@@ -212,11 +196,14 @@ class Video3DEngineTests(unittest.TestCase):
             self.assertEqual(built.status_code, 200)
             self.assertTrue(built.json()["sceneUrl"].endswith("/case/index.html"))
 
-            vendor = client.get(f"/api/video3d/{pid}/scene/vendor/three.module.js")
-            self.assertEqual(vendor.status_code, 200)
-            self.assertIn("javascript", vendor.headers["content-type"])
-            self.assertEqual(vendor.headers.get("x-frame-options"), "SAMEORIGIN")
-            self.assertEqual(vendor.headers.get("content-security-policy"), "frame-ancestors 'self'")
+            removed_vendor = client.get(f"/api/video3d/{pid}/scene/vendor/three.module.js")
+            self.assertIn(removed_vendor.status_code, (403, 404))
+
+            scene_html = client.get(f"/api/video3d/{pid}/scene/case/index.html")
+            self.assertEqual(scene_html.status_code, 200)
+            self.assertIn("text/html", scene_html.headers["content-type"])
+            self.assertEqual(scene_html.headers.get("x-frame-options"), "SAMEORIGIN")
+            self.assertEqual(scene_html.headers.get("content-security-policy"), "frame-ancestors 'self'")
 
             status_resp = client.get("/api/status")
             self.assertEqual(status_resp.status_code, 200)
@@ -318,8 +305,9 @@ class Video3DEngineTests(unittest.TestCase):
         self.assertEqual(scenes[0]["voiceover"], "Sức mạnh lãi kép")
         self.assertEqual(len(scenes[0]["items"]), 2)
         self.assertEqual(scenes[0]["words"], [{"text": "Sức", "start": 0.0, "end": 0.3}, {"text": "mạnh", "start": 0.3, "end": 0.6}])
-        self.assertIn("en-US-AndrewMultilingualNeural", tts.VALID_VOICES)
-        self.assertIn("vieneu:default", tts.VALID_VOICES)
+        self.assertIn("korva:hoang_nam", tts.VALID_VOICES)
+        self.assertNotIn("en-US-AndrewMultilingualNeural", tts.VALID_VOICES)
+        self.assertNotIn("vieneu:default", tts.VALID_VOICES)
         self.assertIn("upbeat", tts.VALID_BGM)
 
         self.assertIsNone(tts.generate_sfx_track([], 5.0, Path(self.tmp.name) / "empty.mp3"))
@@ -391,51 +379,14 @@ class Video3DEngineTests(unittest.TestCase):
         self.assertGreater(trimmed_dur, 0.3)
         self.assertLess(trimmed_dur, 1.3)
 
-    def test_ckey_tts_config_models_and_api_routes(self) -> None:
-        self.assertTrue(tts.is_valid_voice("ckey:Speakvela/ElevenLabs-TTS-5K-Character|alloy"))
-        self.assertFalse(tts.is_valid_voice("ckey:missing-pipe"))
-        self.assertEqual(tts._rate_to_speed("+12%"), 1.12)
-
-        raw_key = "sk-test-secret-ckey-9876"
-        saved = tts.save_ckey_tts_config(
-            base_url="https://api.xah.io/v1",
-            api_key=raw_key,
-            model="Speakvela/ElevenLabs-TTS-5K-Character",
-            voice="onyx",
-            models=["Speakvela/ElevenLabs-TTS-5K-Character", "wowztools/ElevenLabs-TTS"],
-        )
-        self.assertTrue(saved["configured"])
-        self.assertEqual(saved["apiKeyPreview"], "sk-•••9876")
-        self.assertNotIn(raw_key, json.dumps(saved))
-
-        opts = tts.list_voice_options()
-        self.assertTrue(opts[0]["id"].startswith("ckey:Speakvela/ElevenLabs-TTS-5K-Character|onyx"))
-        self.assertIn("TTS API ·", opts[0]["label"])
-
-        mock_models = {
-            "models": ["Speakvela/ElevenLabs-TTS-10K-Character", "wowztools/ElevenLabs-TTS"],
-            "allModels": ["Speakvela/ElevenLabs-TTS-10K-Character", "wowztools/ElevenLabs-TTS", "gpt-4o-mini"],
-            "total": 2,
-            "config": tts.public_ckey_tts_config(),
-        }
-        with TestClient(main.app, base_url="http://127.0.0.1:8989") as client:
-            cfg_resp = client.get("/api/video3d/tts-config")
-            self.assertEqual(cfg_resp.status_code, 200)
-            self.assertEqual(cfg_resp.json()["apiKeyPreview"], "sk-•••9876")
-            self.assertNotIn(raw_key, cfg_resp.text)
-
-            put_resp = client.put(
-                "/api/video3d/tts-config",
-                json={"model": "wowztools/ElevenLabs-TTS", "voice": "coral"},
-            )
-            self.assertEqual(put_resp.status_code, 200)
-            self.assertEqual(put_resp.json()["config"]["voice"], "coral")
-            self.assertTrue(put_resp.json()["config"]["configured"])
-
-            with patch.object(tts, "list_ckey_tts_models", new=AsyncMock(return_value=mock_models)):
-                models_resp = client.post("/api/video3d/tts-models", json={"baseUrl": "https://api.xah.io/v1"})
-            self.assertEqual(models_resp.status_code, 200)
-            self.assertEqual(models_resp.json()["total"], 2)
+    def test_legacy_voices_normalize_to_local_korva(self) -> None:
+        self.assertEqual(tts.normalize_voice("korva:khanh_vy"), "korva:khanh_vy")
+        self.assertEqual(tts.normalize_voice("none"), "none")
+        self.assertEqual(tts.normalize_voice("ckey:Speakvela/ElevenLabs-TTS|onyx"), "korva:hoang_nam")
+        self.assertEqual(tts.normalize_voice("en-US-AndrewMultilingualNeural"), "korva:hoang_nam")
+        self.assertEqual(tts.normalize_voice(""), "korva:hoang_nam")
+        self.assertFalse(tts.is_valid_voice("ckey:Speakvela/ElevenLabs-TTS|onyx"))
+        self.assertFalse(tts.is_valid_voice("en-US-AndrewMultilingualNeural"))
 
     def test_deep_dive_duration_and_github_url_regex(self) -> None:
         m = video3d._GITHUB_REPO_RE.search("Explain https://github.com/google-research/harness2 clearly")
@@ -452,6 +403,112 @@ class Video3DEngineTests(unittest.TestCase):
         self.assertEqual(len(scenes), 7)
         self.assertEqual(scenes[-1]["end"], 60.0)
         self.assertGreater(len(scenes[0]["voiceover"]), 200)
+
+    def test_mix_video_audio_resamples_48khz(self) -> None:
+        raw_mp4 = Path(self.tmp.name) / "raw.mp4"
+        out_mp4 = Path(self.tmp.name) / "out.mp4"
+        voice_mp3 = Path(self.tmp.name) / "voice.mp3"
+        raw_mp4.write_bytes(b"mp4")
+        voice_mp3.write_bytes(b"mp3")
+        captured: dict[str, list[str]] = {}
+
+        def fake_run(cmd: list[str], **kwargs: Any) -> Any:
+            captured["cmd"] = cmd
+            out_mp4.write_bytes(b"done")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with patch.object(tts.subprocess, "run", side_effect=fake_run):
+            tts.mix_video_audio(raw_mp4, out_mp4, voice_path=voice_mp3)
+        cmd = captured["cmd"]
+        self.assertIn("-ar", cmd)
+        self.assertEqual(cmd[cmd.index("-ar") + 1], "48000")
+        self.assertIn("aresample=48000", " ".join(cmd))
+
+    def test_korva_voice_validation_and_batch_caching(self) -> None:
+        self.assertTrue(tts.is_valid_voice("korva:hoang_nam"))
+        self.assertTrue(tts.is_valid_voice("korva:khanh_vy"))
+        self.assertFalse(tts.is_valid_voice("korva:unknown"))
+        self.assertEqual(tts._korva_speed("+0%"), 1.05)
+        self.assertEqual(tts._korva_speed("+12%"), 1.18)
+
+        work = Path(self.tmp.name) / "korva_cache_work"
+        scenes = [
+            {"index": 1, "title": "S1", "voiceover": "Xin chào mọi người"},
+            {"index": 2, "title": "S2", "voiceover": "Giọng local ổn định tuyệt đối"},
+        ]
+        batch_calls: list[list[str]] = []
+        progress_seen: list[float] = []
+
+        async def fake_batch(
+            voice_id: str,
+            rate: str,
+            items: list[tuple[int, str, Path]],
+            on_item_done: Any = None,
+        ) -> dict[int, float]:
+            batch_calls.append([t for _i, t, _p in items])
+            durs: dict[int, float] = {}
+            for idx, _text, out_mp3 in items:
+                out_mp3.write_bytes(b"ID3korva")
+                durs[idx] = 1.8
+                if on_item_done is not None:
+                    await on_item_done(idx)
+            return durs
+
+        def fake_concat(clips: list[tuple[Path, float]], out_path: Path) -> Path:
+            out_path.write_bytes(b"ID3concat")
+            return out_path
+
+        with (
+            patch.object(tts, "is_local_tts_available", return_value=True),
+            patch.object(tts, "_run_korva_batch", side_effect=fake_batch),
+            patch.object(tts, "probe_audio_duration", return_value=1.8),
+            patch.object(tts, "_concat_with_padding", side_effect=fake_concat),
+        ):
+            asyncio.run(
+                tts.synthesize_storyboard_voiceover(
+                    scenes,
+                    voice="korva:hoang_nam",
+                    rate="+0%",
+                    work_dir=work,
+                    on_progress=progress_seen.append,
+                )
+            )
+            self.assertEqual(len(batch_calls), 1)
+            self.assertEqual(len(batch_calls[0]), 2)
+            self.assertEqual(progress_seen, [0.5, 1.0])
+
+            # Second identical run hits SHA-256 disk cache with 0 worker launches.
+            batch_calls.clear()
+            progress_seen.clear()
+            asyncio.run(
+                tts.synthesize_storyboard_voiceover(
+                    scenes,
+                    voice="korva:hoang_nam",
+                    rate="+0%",
+                    work_dir=work,
+                    on_progress=progress_seen.append,
+                )
+            )
+            self.assertEqual(batch_calls, [])
+            self.assertEqual(progress_seen, [0.5, 1.0])
+
+    def test_korva_worker_assets_lookup_and_pcm16(self) -> None:
+        hf_home = Path(self.tmp.name) / "hf"
+        snaps = hf_home / "hub" / "models--dogenthq--KorvaTTS" / "snapshots"
+        incomplete = snaps / "old_incomplete" / "onnx"
+        incomplete.mkdir(parents=True)
+        (incomplete / "vocoder.onnx").write_bytes(b"x")
+        self.assertIsNone(korva_worker.find_cached_assets_dir(hf_home))
+
+        complete = snaps / "good_snap"
+        onnx_dir = complete / "onnx"
+        onnx_dir.mkdir(parents=True)
+        for fname in korva_worker.ONNX_REQUIRED_FILES:
+            (onnx_dir / fname).write_bytes(b"ok")
+        self.assertEqual(korva_worker.find_cached_assets_dir(hf_home), complete.resolve())
+
+        pcm = korva_worker.encode_pcm16([-2.0, -1.0, 0.0, 1.0, 2.0, float("nan")])
+        self.assertEqual(len(pcm), 12)
 
 
 if __name__ == "__main__":
