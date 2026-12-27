@@ -909,7 +909,7 @@ class Executor:
         aspect = str(data.get("aspect") or "9:16")
         duration = max(2.0, min(60.0, float(data.get("duration") or 8.0)))
         fps = max(12, min(60, int(data.get("fps") or 24)))
-        voice = str(data.get("voice") or "en-US-AndrewMultilingualNeural")
+        voice = tts.normalize_voice(str(data.get("voice") or tts.DEFAULT_VOICE))
         bgm = str(data.get("bgm") or "upbeat")
         hud = bool(data.get("hud", False))
         captions = bool(data.get("captions", False))
@@ -951,7 +951,6 @@ class Executor:
         )
         db.update_video3d(
             pid,
-            scene_code=built["code"],
             thumb_path=built.get("firstFrame"),
             sheet_path=built.get("sheet"),
             status="rendering",
@@ -974,7 +973,6 @@ class Executor:
             frames = max(fps, int(round(duration * fps)))
             video3d.write_scene_workspace(
                 ws,
-                code=built["code"],
                 settings={"width": w, "height": h, "fps": fps, "frames": frames, "hud": hud, "style": style},
                 scenes=scenes,
                 asset_paths=input_paths,

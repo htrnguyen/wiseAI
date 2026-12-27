@@ -7,7 +7,7 @@ RUN npm run build
 
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STUDIO_CHROMIUM_EXECUTABLE=/usr/bin/chromium
-RUN apt-get update && apt-get install -y --no-install-recommends tzdata ffmpeg chromium fonts-dejavu-core fonts-liberation && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends tzdata ffmpeg chromium fonts-dejavu-core fonts-liberation libgomp1 libsndfile1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

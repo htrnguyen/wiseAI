@@ -21,7 +21,7 @@ from urllib.parse import urljoin, urlsplit
 import aiohttp
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from . import config, db, tts
+from . import config, db
 from .image_requests import IMAGE_LIMIT, format_prompt, image_size, quality_level
 
 log = logging.getLogger("studio.provider")
@@ -90,23 +90,17 @@ _IMAGE_MODEL_RE = re.compile(
     re.IGNORECASE,
 )
 _NON_CHAT_RE = re.compile(r"embedding|tts|whisper|veo|sora|moderation|audio", re.IGNORECASE)
-_TTS_MODEL_RE = re.compile(
-    r"tts|speech|elevenlabs|voice|audio|minimax|kokoro|playht|cartesia|fish|vieneu|speakvela",
-    re.IGNORECASE,
-)
 
 
 def classify_models(model_ids: list[str]) -> dict[str, Any]:
-    """Deduplicate, sort, and categorize model IDs into image, text, and TTS lists."""
+    """Deduplicate, sort, and categorize model IDs into image and text lists."""
     unique = sorted({mid.strip() for mid in model_ids if isinstance(mid, str) and mid.strip()})
-    tts_models = [mid for mid in unique if _TTS_MODEL_RE.search(mid)]
     image_models = [mid for mid in unique if _IMAGE_MODEL_RE.search(mid) and not _NON_CHAT_RE.search(mid)]
     image_set = set(image_models)
     text_models = [mid for mid in unique if mid not in image_set and not _NON_CHAT_RE.search(mid)]
     return {
         "imageModels": image_models,
         "textModels": text_models,
-        "ttsModels": tts_models,
         "allModels": unique,
         "total": len(unique),
     }
@@ -362,8 +356,6 @@ def _resolve_copy_key(source_kind: str, patch: dict[str, Any], prev_cfg: Provide
         return prev_cfg.llm_api_key
     if source_kind == "image":
         return prev_cfg.api_key
-    if source_kind == "tts":
-        return str(tts.get_ckey_tts_secret_config().get("apiKey") or "").strip()
     return ""
 
 
@@ -387,7 +379,7 @@ def _apply_endpoint_patch(
         out["apiKey"] = ""
     elif isinstance(sub_patch.get("apiKey"), str) and str(sub_patch["apiKey"]).strip():
         out["apiKey"] = str(sub_patch["apiKey"]).strip()
-    elif isinstance(sub_patch.get("copyKeyFrom"), str) and sub_patch["copyKeyFrom"] in ("llm", "image", "tts"):
+    elif isinstance(sub_patch.get("copyKeyFrom"), str) and sub_patch["copyKeyFrom"] in ("llm", "image"):
         copied = _resolve_copy_key(str(sub_patch["copyKeyFrom"]), full_patch, prev_cfg)
         if copied:
             out["apiKey"] = copied
@@ -525,34 +517,12 @@ def save_provider_config(patch: dict[str, Any]) -> ProviderConfig:
         current["llm"] = llm_cur
 
     db.set_setting("provider", current)
-
-    if isinstance(patch.get("tts"), dict):
-        tts_patch = patch["tts"]
-        tts_base = _validate_api_base(str(tts_patch["apiBase"])) if tts_patch.get("apiBase") is not None else None
-        tts_key: str | None = None
-        if tts_patch.get("clearApiKey"):
-            tts_key = "__CLEAR__"
-        elif isinstance(tts_patch.get("apiKey"), str) and str(tts_patch["apiKey"]).strip():
-            tts_key = str(tts_patch["apiKey"]).strip()
-        elif isinstance(tts_patch.get("copyKeyFrom"), str) and tts_patch["copyKeyFrom"] in ("llm", "image", "tts"):
-            copied = _resolve_copy_key(str(tts_patch["copyKeyFrom"]), patch, prev_cfg)
-            if copied:
-                tts_key = copied
-        tts.save_ckey_tts_config(
-            provider_mode=str(tts_patch["providerMode"]) if tts_patch.get("providerMode") is not None else None,
-            base_url=tts_base,
-            api_key=tts_key,
-            model=str(tts_patch["model"]) if tts_patch.get("model") is not None else None,
-            voice=str(tts_patch["voice"]) if tts_patch.get("voice") is not None else None,
-        )
-
     return load_provider_config()
 
 
 def public_status(cfg: ProviderConfig | None = None) -> dict[str, Any]:
-    """Safe, non-secret status object (legacy flat fields + structured 3-endpoint map)."""
+    """Safe, non-secret status object (legacy flat fields + structured 2-endpoint map)."""
     active = cfg or load_provider_config()
-    tts_status = tts.public_ckey_tts_config()
     return {
         "configured": bool(active.api_key or active.llm_api_key),
         "hasStoredKey": active.has_stored_key,
@@ -587,7 +557,6 @@ def public_status(cfg: ProviderConfig | None = None) -> dict[str, Any]:
                 "multiImageEdit": active.multi_image_edit,
                 "maxConcurrency": active.max_concurrency,
             },
-            "tts": tts_status,
         },
     }
 
@@ -1394,11 +1363,6 @@ class ProviderClient:
             default_mode: ProviderMode = base_cfg.llm_mode
             default_base = base_cfg.llm_api_base
             default_key = base_cfg.llm_api_key
-        elif kind == "tts":
-            tts_cfg = tts.get_ckey_tts_secret_config()
-            default_mode = _normalize_mode(tts_cfg.get("providerMode"), "custom_openai" if tts_cfg.get("baseUrl") else "auto")
-            default_base = str(tts_cfg.get("baseUrl") or "")
-            default_key = str(tts_cfg.get("apiKey") or "")
         else:
             default_mode = base_cfg.provider_mode
             default_base = base_cfg.api_base
@@ -1419,7 +1383,7 @@ class ProviderClient:
 
         override_key = str(override.get("apiKey") or "").strip() if override.get("apiKey") is not None else ""
         copy_from = str(override.get("copyKeyFrom") or "").strip().lower()
-        copied_key = _resolve_copy_key(copy_from, {}, base_cfg) if copy_from in ("llm", "image", "tts") else ""
+        copied_key = _resolve_copy_key(copy_from, {}, base_cfg) if copy_from in ("llm", "image") else ""
         api_key = override_key or copied_key or default_key
         if not api_key:
             raise ProviderError("No API key is configured. Enter an API key or set STUDIO_API_KEY in .env.")

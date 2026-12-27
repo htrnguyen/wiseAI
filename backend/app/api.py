@@ -80,10 +80,9 @@ class EndpointSettingsPatch(BaseModel):
     apiBase: str | None = Field(None, max_length=2048)
     apiKey: str | None = Field(None, max_length=4096)
     clearApiKey: bool = False
-    copyKeyFrom: Literal["llm", "image", "tts"] | None = None
+    copyKeyFrom: Literal["llm", "image"] | None = None
     model: str | None = Field(None, max_length=256)
     editModel: str | None = Field(None, max_length=256)
-    voice: str | None = Field(None, max_length=80)
     multiImageEdit: bool | None = None
     maxConcurrency: int | None = Field(None, ge=1, le=12)
 
@@ -100,7 +99,6 @@ class ProviderSettingsPatch(BaseModel):
     maxConcurrency: int | None = Field(None, ge=1, le=12)
     llm: EndpointSettingsPatch | None = None
     image: EndpointSettingsPatch | None = None
-    tts: EndpointSettingsPatch | None = None
 
 
 class SettingsBody(BaseModel):
@@ -109,8 +107,8 @@ class SettingsBody(BaseModel):
 
 
 class ProviderModelsRequest(BaseModel):
-    kind: Literal["llm", "image", "tts"] | None = None
-    copyKeyFrom: Literal["llm", "image", "tts"] | None = None
+    kind: Literal["llm", "image"] | None = None
+    copyKeyFrom: Literal["llm", "image"] | None = None
     providerMode: ProviderMode | None = None
     apiBase: str | None = Field(None, max_length=2048)
     apiKey: str | None = Field(None, max_length=4096)
@@ -727,7 +725,7 @@ async def delete_run(run_id: str) -> Response:
 
 # ---------- 3D video studio ----------
 Video3DAspect = Literal["9:16", "1:1", "16:9", "4:5"]
-Video3DStyle = Literal["editorial", "hybrid", "stickman_light"]
+Video3DStyle = Literal["editorial"]
 Video3DBgm = Literal["upbeat", "ambient", "custom", "none"]
 _video3d_tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -740,7 +738,7 @@ class Video3DCreateBody(BaseModel):
     duration: float = Field(45.0, ge=4.0, le=120.0)
     fps: int = Field(30, ge=12, le=60)
     assets: list[str] = Field(default_factory=list)
-    voice: str = Field("en-US-AndrewMultilingualNeural", max_length=180)
+    voice: str = Field(tts.DEFAULT_VOICE, max_length=180)
     voiceRate: str = Field("+0%", max_length=16)
     bgm: Video3DBgm = "ambient"
     hud: bool = False
@@ -757,7 +755,6 @@ class Video3DPatchBody(BaseModel):
     fps: int | None = Field(None, ge=12, le=60)
     assets: list[str] | None = None
     script: list[dict[str, Any]] | None = None
-    sceneCode: str | None = Field(None, max_length=120_000)
     audioAsset: str | None = None
     voice: str | None = Field(None, max_length=180)
     voiceRate: str | None = Field(None, max_length=16)
@@ -767,20 +764,9 @@ class Video3DPatchBody(BaseModel):
     folder: str | None = None
 
 
-class Video3DGenerateBody(BaseModel):
-    codeOverride: str | None = Field(None, max_length=120_000)
-
-
-class CkeyTtsConfigBody(BaseModel):
-    baseUrl: str | None = Field(None, max_length=2048)
-    apiKey: str | None = Field(None, max_length=4096)
-    model: str | None = Field(None, max_length=160)
-    voice: str | None = Field(None, max_length=80)
-
-
 class TtsPreviewBody(BaseModel):
     voice: str = Field(..., min_length=1, max_length=180)
-    rate: str = Field("+6%", max_length=16)
+    rate: str = Field("+0%", max_length=16)
     text: str | None = Field(None, max_length=320)
 
 
@@ -809,9 +795,8 @@ def _video3d_json(row: dict[str, Any]) -> dict[str, Any]:
         "fps": row["fps"],
         "assets": asset_list,
         "script": row.get("script") or [],
-        "sceneCode": row.get("scene_code") or "",
         "audioAsset": row.get("audio_asset"),
-        "voice": row.get("voice") or "en-US-AndrewMultilingualNeural",
+        "voice": tts.normalize_voice(row.get("voice")),
         "voiceRate": row.get("voice_rate") or "+6%",
         "bgm": row.get("bgm") or "upbeat",
         "hud": bool(row.get("hud", True)),
@@ -841,32 +826,11 @@ async def video3d_presets() -> dict[str, Any]:
     return {
         "presets": video3d.list_presets(),
         "voices": tts.list_voice_options(),
-        "ttsConfig": tts.public_ckey_tts_config(),
         "bgmOptions": tts.BGM_OPTIONS,
         "ttsAvailable": tts.is_tts_available(),
         "playwrightAvailable": video3d.is_playwright_available(),
         "ffmpegAvailable": video3d.is_ffmpeg_available(),
     }
-
-
-@router.get("/video3d/tts-config")
-async def video3d_tts_config_get() -> dict[str, Any]:
-    return tts.public_ckey_tts_config()
-
-
-@router.put("/video3d/tts-config")
-async def video3d_tts_config_put(body: CkeyTtsConfigBody) -> dict[str, Any]:
-    cfg = tts.save_ckey_tts_config(base_url=body.baseUrl, api_key=body.apiKey, model=body.model, voice=body.voice)
-    return {"config": cfg, "voices": tts.list_voice_options()}
-
-
-@router.post("/video3d/tts-models")
-async def video3d_tts_models(body: CkeyTtsConfigBody) -> dict[str, Any]:
-    try:
-        res = await tts.list_ckey_tts_models(base_url=body.baseUrl, api_key=body.apiKey)
-    except RuntimeError as err:
-        raise HTTPException(400, str(err)) from err
-    return {**res, "voices": tts.list_voice_options()}
 
 
 @router.post("/video3d/tts-preview")
@@ -896,7 +860,7 @@ async def video3d_create(body: Video3DCreateBody) -> dict[str, Any]:
         duration=body.duration,
         fps=body.fps,
         assets=body.assets[:8],
-        voice=body.voice if tts.is_valid_voice(body.voice) else "en-US-AndrewMultilingualNeural",
+        voice=tts.normalize_voice(body.voice),
         voice_rate=body.voiceRate,
         bgm=body.bgm,
         hud=body.hud,
@@ -931,12 +895,12 @@ async def video3d_patch(project_id: str, body: Video3DPatchBody) -> dict[str, An
         fields["assets"] = body.assets[:8]
     if body.script is not None:
         fields["script"] = body.script
-    if body.sceneCode is not None:
-        fields["scene_code"] = body.sceneCode
     if body.audioAsset is not None:
         fields["audio_asset"] = body.audioAsset
     if body.voice is not None and tts.is_valid_voice(body.voice):
         fields["voice"] = body.voice
+    elif body.voice is not None:
+        fields["voice"] = tts.normalize_voice(body.voice)
     if body.voiceRate is not None:
         fields["voice_rate"] = body.voiceRate
     if body.bgm is not None:
@@ -1018,12 +982,11 @@ async def video3d_upload_audio(project_id: str, file: Annotated[UploadFile, File
 
 
 @router.post("/video3d/{project_id}/generate")
-async def video3d_generate_scene(project_id: str, body: Video3DGenerateBody | None = None) -> dict[str, Any]:
+async def video3d_generate_scene(project_id: str) -> dict[str, Any]:
     row = _require_video3d(project_id)
-    idea = str(row.get("idea") or "").strip() or "Procedural 3D showcase"
+    idea = str(row.get("idea") or "").strip() or "3D Studio Motion showcase"
     scenes = row.get("script") or []
-    code_override = body.codeOverride if body else None
-    if not scenes and not code_override:
+    if not scenes:
         raise HTTPException(400, "Generate or add at least one storyboard scene first")
 
     db.update_video3d(project_id, status="generating", progress=0.35, error=None)
@@ -1037,9 +1000,8 @@ async def video3d_generate_scene(project_id: str, body: Video3DGenerateBody | No
             aspect=row["aspect"],
             duration=float(row["duration"]),
             fps=int(row["fps"]),
-            hud=bool(row.get("hud", True)),
+            hud=bool(row.get("hud", False)),
             asset_paths=_video3d_asset_paths(row),
-            code_override=code_override,
         )
     except (ProviderError, ValueError, RuntimeError) as err:
         db.update_video3d(project_id, status="failed", error=str(err))
@@ -1047,7 +1009,6 @@ async def video3d_generate_scene(project_id: str, body: Video3DGenerateBody | No
         raise HTTPException(400, str(err)) from err
 
     fields: dict[str, Any] = {
-        "scene_code": result["code"],
         "status": "ready",
         "progress": 0.5,
         "error": result.get("warning"),
@@ -1081,7 +1042,7 @@ async def _run_video3d_render(project_id: str, *, reuse_voice_path: Path | None 
         scenes = list(row.get("script") or [])
         duration = float(row.get("duration") or 8.0)
         voice = str(row.get("voice") or "none")
-        voice_rate = str(row.get("voice_rate") or "+8%")
+        voice_rate = str(row.get("voice_rate") or "+0%")
         bgm_mode = str(row.get("bgm") or "upbeat")
         hud_enabled = bool(row.get("hud", True))
         voice_path: Path | None = None
@@ -1095,10 +1056,8 @@ async def _run_video3d_render(project_id: str, *, reuse_voice_path: Path | None 
             w, h = video3d.video_dimensions(row["aspect"])
             clamped_fps = max(12, min(60, int(row["fps"])))
             frames = max(clamped_fps, int(round(duration * clamped_fps)))
-            code = str(row.get("scene_code") or "") or (ws / "case/scene.js").read_text(encoding="utf-8")
             video3d.write_scene_workspace(
                 ws,
-                code=code,
                 settings={
                     "width": w,
                     "height": h,
@@ -1112,18 +1071,22 @@ async def _run_video3d_render(project_id: str, *, reuse_voice_path: Path | None 
             )
             db.update_video3d(project_id, progress=0.14)
         elif voice != "none" and scenes and tts.is_tts_available():
-            broker.publish("video3d", {"id": project_id, "status": "rendering", "progress": 0.06})
-            vo = await tts.synthesize_storyboard_voiceover(scenes, voice=voice, rate=voice_rate, work_dir=ws)
+            broker.publish("video3d", {"id": project_id, "status": "rendering", "progress": 0.04})
+            vo = await tts.synthesize_storyboard_voiceover(
+                scenes,
+                voice=voice,
+                rate=voice_rate,
+                work_dir=ws,
+                on_progress=lambda frac: _on_progress(0.04 + 0.14 * frac),
+            )
             voice_path = Path(vo["audioPath"])
             scenes = list(vo["scenes"])
             duration = float(vo["duration"])
             w, h = video3d.video_dimensions(row["aspect"])
             clamped_fps = max(12, min(60, int(row["fps"])))
             frames = max(clamped_fps, int(round(duration * clamped_fps)))
-            code = str(row.get("scene_code") or "") or (ws / "case/scene.js").read_text(encoding="utf-8")
             video3d.write_scene_workspace(
                 ws,
-                code=code,
                 settings={
                     "width": w,
                     "height": h,
@@ -1229,11 +1192,6 @@ async def video3d_scene_file(project_id: str, file_path: str) -> FileResponse:
     if ".." in Path(file_path).parts or file_path.startswith("/"):
         raise HTTPException(403, "Invalid scene file path")
     normalized = file_path.lstrip("/")
-    if normalized == "vendor/three.module.js":
-        vendor = (config.VENDOR_DIR / "three.module.js").resolve()
-        if not vendor.is_file():
-            raise HTTPException(404, "Three.js bundle missing")
-        return FileResponse(vendor, media_type="text/javascript")
     ws = video3d.workspace_dir(project_id).resolve()
     target = (ws / normalized).resolve()
     allowed = any(target.is_relative_to(ws / sub) for sub in ("case", "assets"))

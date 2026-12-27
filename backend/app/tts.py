@@ -1,60 +1,44 @@
-"""Cloud neural TTS (edge-tts, zero local models) and BGM audio mixing via FFmpeg."""
+"""On-demand local KorvaTTS (zero idle RAM/CPU) and BGM/SFX audio mastering via FFmpeg."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.util
-import inspect
+import json
 import logging
 import os
-import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import weakref
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
 
-import aiohttp
-
-from . import db
+from . import config
 
 log = logging.getLogger("studio.tts")
 
-DEFAULT_VOICE = "en-US-AndrewMultilingualNeural"
-DEFAULT_CKEY_TTS_BASE = "https://api.xah.io/v1"
-CKEY_VOICE_PRESETS: list[str] = ["onyx", "echo", "fable", "alloy", "nova", "coral", "shimmer", "sage", "ash"]
-_CKEY_DROPDOWN_VOICES: list[str] = ["onyx", "echo", "fable", "alloy", "nova", "coral"]
-_CKEY_VOICE_ROLES: dict[str, str] = {
-    "onyx": "MC Trầm Ấm · Kể chuyện",
-    "echo": "MC Nam · Lịch sử / Tài liệu",
-    "fable": "Giọng Kể Chuyện · Biểu cảm",
-    "alloy": "Trung tính · Giải thích",
-    "nova": "MC Nữ · Cuốn hút",
-    "coral": "Nữ Trẻ · Hiện đại",
-}
-_TTS_MODEL_RE = re.compile(
-    r"tts|speech|elevenlabs|voice|audio|minimax|kokoro|playht|cartesia|fish|vieneu|speakvela",
-    re.IGNORECASE,
-)
-_PREVIEW_DEFAULT_TEXT = "Bạn có biết... chỉ một thay đổi nhỏ mỗi ngày, sau một năm sẽ tạo ra khác biệt gấp ba mươi bảy lần?"
-
-VOICE_OPTIONS: list[dict[str, str]] = [
-    {"id": "en-US-AndrewMultilingualNeural", "label": "Adam Style · Nam trầm HD (Việt/Anh)", "lang": "multi"},
-    {"id": "en-US-BrianMultilingualNeural", "label": "Brian · Nam quảng cáo HD (Việt/Anh)", "lang": "multi"},
-    {"id": "en-US-AvaMultilingualNeural", "label": "Ava · Nữ TikTok HD (Việt/Anh)", "lang": "multi"},
-    {"id": "en-US-EmmaMultilingualNeural", "label": "Emma · Nữ trẻ trung HD (Việt/Anh)", "lang": "multi"},
-    {"id": "vieneu:default", "label": "VieNeu · Giọng Việt Tự Nhiên (cần VIENEU_API_KEY)", "lang": "vi"},
-    {"id": "elevenlabs:pNInz6obpgDQGcFmaJgB", "label": "ElevenLabs · Adam (cần ELEVENLABS_API_KEY)", "lang": "multi"},
-    {"id": "none", "label": "No voiceover", "lang": ""},
+DEFAULT_VOICE = "korva:hoang_nam"
+KORVA_VOICE_OPTIONS: list[dict[str, str]] = [
+    {"id": "korva:hoang_nam", "label": "Hoàng Nam · MC Nam trầm ấm", "lang": "vi"},
+    {"id": "korva:quang_huy", "label": "Quang Huy · Nam tin tức rõ nét", "lang": "vi"},
+    {"id": "korva:gia_bao", "label": "Gia Bảo · Nam trẻ năng động", "lang": "vi"},
+    {"id": "korva:huu_dat", "label": "Hữu Đạt · Nam kể chuyện", "lang": "vi"},
+    {"id": "korva:thanh_phong", "label": "Thanh Phong · Nam hiện đại", "lang": "vi"},
+    {"id": "korva:khanh_vy", "label": "Khánh Vy · MC Nữ tự nhiên", "lang": "vi"},
+    {"id": "korva:ngoc_huyen", "label": "Ngọc Huyền · Nữ review ấm áp", "lang": "vi"},
+    {"id": "korva:bao_kim", "label": "Bảo Kim · Nữ truyền cảm", "lang": "vi"},
+    {"id": "korva:phuong_linh", "label": "Phương Linh · Nữ trẻ trung", "lang": "vi"},
+    {"id": "korva:quynh_nhu", "label": "Quỳnh Như · Nữ nhẹ nhàng", "lang": "vi"},
 ]
+KORVA_VOICE_IDS: set[str] = {v["id"].removeprefix("korva:") for v in KORVA_VOICE_OPTIONS}
+_NONE_VOICE_OPTION: dict[str, str] = {"id": "none", "label": "No voiceover", "lang": ""}
 
-LEGACY_VOICE_MAP: dict[str, str] = {
-    "vi-VN-HoaiMyNeural": "en-US-AvaMultilingualNeural",
-    "vi-VN-NamMinhNeural": "en-US-AndrewMultilingualNeural",
-    "en-US-JennyNeural": "en-US-AvaMultilingualNeural",
-    "en-US-AndrewNeural": "en-US-AndrewMultilingualNeural",
-}
+VOICE_OPTIONS: list[dict[str, str]] = [*KORVA_VOICE_OPTIONS, _NONE_VOICE_OPTION]
+VALID_VOICES: set[str] = {v["id"] for v in VOICE_OPTIONS}
 
 BGM_OPTIONS: list[dict[str, str]] = [
     {"id": "upbeat", "label": "Upbeat Pop"},
@@ -62,10 +46,11 @@ BGM_OPTIONS: list[dict[str, str]] = [
     {"id": "custom", "label": "Uploaded MP3"},
     {"id": "none", "label": "No music"},
 ]
-
-VALID_VOICES: set[str] = {v["id"] for v in VOICE_OPTIONS} | set(LEGACY_VOICE_MAP.keys())
 VALID_BGM: set[str] = {b["id"] for b in BGM_OPTIONS}
 ALLOWED_AUDIO_EXTENSIONS: set[str] = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
+
+_PREVIEW_DEFAULT_TEXT = "Bạn có biết... chỉ một thay đổi nhỏ mỗi ngày, sau một năm sẽ tạo ra khác biệt gấp ba mươi bảy lần?"
+_KORVA_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
 _VOCAL_MASTER_CHAIN = (
     "aresample=44100,aformat=channel_layouts=stereo,"
     "highpass=f=75,"
@@ -77,266 +62,79 @@ _VOCAL_MASTER_CHAIN = (
 )
 
 
+def is_local_tts_available() -> bool:
+    return importlib.util.find_spec("korvatts") is not None
+
+
 def is_tts_available() -> bool:
-    return importlib.util.find_spec("edge_tts") is not None
-
-
-def _mask_key(key: str) -> str:
-    clean = key.strip()
-    if not clean:
-        return ""
-    if len(clean) <= 6:
-        return "•••"
-    prefix = "sk-" if clean.startswith("sk-") else ""
-    return f"{prefix}•••{clean[-4:]}"
-
-
-def _clean_ckey_base(raw: str | None) -> str:
-    val = (raw or "").strip().rstrip("/")
-    return val or DEFAULT_CKEY_TTS_BASE
-
-
-def get_ckey_tts_secret_config() -> dict[str, Any]:
-    """Load CKEY TTS credentials from SQLite with .env fallbacks. Never return directly to clients."""
-    stored: dict[str, Any] = {}
-    try:
-        raw = db.get_setting("ckey_tts")
-        if isinstance(raw, dict):
-            stored = raw
-    except Exception:
-        stored = {}
-
-    env_key = (os.environ.get("CKEY_TTS_API_KEY") or os.environ.get("CKEY_API_KEY") or "").strip()
-    env_base = (os.environ.get("CKEY_TTS_BASE_URL") or os.environ.get("CKEY_API_BASE_URL") or "").strip()
-    env_model = (os.environ.get("CKEY_TTS_MODEL") or "").strip()
-
-    stored_key = str(stored.get("apiKey") or "").strip()
-    api_key = stored_key or env_key
-    has_base_key = "baseUrl" in stored
-    raw_base = str(stored.get("baseUrl") or "").strip().rstrip("/") if has_base_key else env_base.rstrip("/")
-    base_url = raw_base
-    raw_mode = str(stored.get("providerMode") or "").strip().lower()
-    if raw_mode not in ("auto", "openai", "gemini", "openrouter", "azure", "custom_openai"):
-        raw_mode = "custom_openai" if base_url else "auto"
-    model = str(stored.get("model") or env_model or "").strip()
-    voice = str(stored.get("voice") or "onyx").strip() or "onyx"
-    raw_models = stored.get("models")
-    models = [str(m).strip() for m in raw_models if isinstance(m, str) and m.strip()] if isinstance(raw_models, list) else []
-    if model and model not in models:
-        models = [model, *models]
-    return {
-        "providerMode": raw_mode,
-        "baseUrl": base_url,
-        "apiKey": api_key,
-        "hasStoredKey": bool(stored_key),
-        "hasEnvKey": bool(env_key),
-        "model": model,
-        "voice": voice,
-        "models": models[:60],
-    }
-
-
-def public_ckey_tts_config() -> dict[str, Any]:
-    """Return non-secret TTS endpoint settings safe for API responses and the Web UI."""
-    cfg = get_ckey_tts_secret_config()
-    return {
-        "providerMode": cfg["providerMode"],
-        "baseUrl": cfg["baseUrl"],
-        "configured": bool(cfg["apiKey"]),
-        "hasStoredKey": bool(cfg["hasStoredKey"]),
-        "hasEnvKey": bool(cfg["hasEnvKey"]),
-        "apiKeyPreview": _mask_key(cfg["apiKey"]),
-        "model": cfg["model"],
-        "voice": cfg["voice"],
-        "models": cfg["models"],
-    }
-
-
-def save_ckey_tts_config(
-    *,
-    provider_mode: str | None = None,
-    base_url: str | None = None,
-    api_key: str | None = None,
-    model: str | None = None,
-    voice: str | None = None,
-    models: list[str] | None = None,
-) -> dict[str, Any]:
-    """Persist TTS endpoint settings in SQLite, merging omitted fields and supporting __CLEAR__ for api_key."""
-    current: dict[str, Any] = {}
-    try:
-        raw = db.get_setting("ckey_tts")
-        if isinstance(raw, dict):
-            current = dict(raw)
-    except Exception:
-        current = {}
-
-    if provider_mode is not None:
-        norm_mode = provider_mode.strip().lower()
-        if norm_mode in ("auto", "openai", "gemini", "openrouter", "azure", "custom_openai"):
-            current["providerMode"] = norm_mode
-
-    if base_url is not None:
-        current["baseUrl"] = base_url.strip().rstrip("/")
-    elif "baseUrl" not in current:
-        current["baseUrl"] = str(get_ckey_tts_secret_config()["baseUrl"] or "").strip().rstrip("/")
-
-    if api_key is not None:
-        stripped = api_key.strip()
-        if stripped == "__CLEAR__":
-            current["apiKey"] = ""
-        elif stripped:
-            current["apiKey"] = stripped
-
-    if model is not None:
-        current["model"] = model.strip()[:160]
-    if voice is not None:
-        current["voice"] = voice.strip()[:80] or "alloy"
-    if models is not None:
-        deduped = list(dict.fromkeys(m.strip()[:160] for m in models if isinstance(m, str) and m.strip()))
-        current["models"] = deduped[:60]
-
-    db.set_setting("ckey_tts", current)
-    return public_ckey_tts_config()
+    return is_local_tts_available()
 
 
 def is_valid_voice(voice: str) -> bool:
+    return (voice or "").strip() in VALID_VOICES
+
+
+def normalize_voice(voice: str | None) -> str:
+    """Normalize any removed legacy API/cloud voice ID cleanly to the default local KorvaTTS voice."""
     clean = (voice or "").strip()
     if clean in VALID_VOICES:
-        return True
-    if clean.startswith("ckey:") and len(clean) <= 180 and "|" in clean[5:]:
-        model, vname = clean[5:].split("|", 1)
-        return bool(model.strip() and vname.strip())
-    return False
-
-
-def _short_model_label(model_id: str) -> str:
-    tail = model_id.rsplit("/", 1)[-1]
-    return tail[:28] if len(tail) > 28 else tail
+        return clean
+    return DEFAULT_VOICE
 
 
 def list_voice_options() -> list[dict[str, str]]:
-    """Return dynamic CKEY TTS voice options (when configured) followed by built-in voices."""
-    cfg = get_ckey_tts_secret_config()
-    dynamic: list[dict[str, str]] = []
-    seen: set[str] = set()
-    if cfg["apiKey"]:
-        active_model = cfg["model"] or (cfg["models"][0] if cfg["models"] else "")
-        if active_model:
-            short = _short_model_label(active_model)
-            custom_voice = cfg["voice"] or "onyx"
-            vlist = [custom_voice, *[v for v in _CKEY_DROPDOWN_VOICES if v != custom_voice]]
-            for vname in vlist:
-                vid = f"ckey:{active_model}|{vname}"
-                if vid not in seen and len(vid) <= 180:
-                    seen.add(vid)
-                    role = _CKEY_VOICE_ROLES.get(vname.lower(), vname)
-                    label = (
-                        f"TTS API · {short} · {vname} ({role})" if vname.lower() in _CKEY_VOICE_ROLES else f"TTS API · {short} · {vname}"
-                    )
-                    dynamic.append({"id": vid, "label": label, "lang": "multi"})
-        for alt_model in cfg["models"][:6]:
-            if alt_model == active_model:
-                continue
-            vid = f"ckey:{alt_model}|onyx"
-            if vid not in seen and len(vid) <= 180:
-                seen.add(vid)
-                dynamic.append(
-                    {"id": vid, "label": f"TTS API · {_short_model_label(alt_model)} · onyx ({_CKEY_VOICE_ROLES['onyx']})", "lang": "multi"}
-                )
-    return [*dynamic, *VOICE_OPTIONS]
+    return list(VOICE_OPTIONS)
 
 
-async def list_ckey_tts_models(*, base_url: str | None = None, api_key: str | None = None) -> dict[str, Any]:
-    """Fetch available models from CKEY's OpenAI-compatible /models endpoint and store TTS models."""
-    cfg = get_ckey_tts_secret_config()
-    effective_base = _clean_ckey_base(base_url or cfg["baseUrl"])
-    effective_key = (api_key or "").strip() or cfg["apiKey"]
-    if not effective_key:
-        raise RuntimeError("Vui lòng nhập CKEY API Key trước khi tải danh sách giọng.")
-
-    candidates = [f"{effective_base}/models"]
-    if not effective_base.endswith("/v1"):
-        candidates.append(f"{effective_base}/v1/models")
-
-    headers = {"Authorization": f"Bearer {effective_key}", "Accept": "application/json"}
-    last_err = ""
-    payload: Any = None
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
-        for url in candidates:
-            try:
-                async with session.get(url, headers=headers) as resp:
-                    if resp.status == 200:
-                        payload = await resp.json(content_type=None)
-                        break
-                    detail = (await resp.text())[:220]
-                    last_err = f"HTTP {resp.status}: {detail}"
-            except Exception as exc:
-                last_err = str(exc)
-
-    if payload is None:
-        raise RuntimeError(f"Không tải được danh sách model từ CKEY ({last_err or 'no response'}).")
-
-    raw_items = payload.get("data") if isinstance(payload, dict) else payload
-    items_list = raw_items if isinstance(raw_items, list) else []
-    all_ids = sorted(
-        {str(item.get("id") or "").strip() for item in items_list if isinstance(item, dict) and str(item.get("id") or "").strip()}
-    )
-    tts_models = [mid for mid in all_ids if _TTS_MODEL_RE.search(mid)]
-    selected_list = tts_models if tts_models else all_ids
-    next_model = cfg["model"] if cfg["model"] and cfg["model"] in selected_list else (selected_list[0] if selected_list else "")
-    saved = save_ckey_tts_config(
-        base_url=effective_base,
-        api_key=effective_key if (api_key or "").strip() else None,
-        model=next_model,
-        models=selected_list,
-    )
-    return {"models": selected_list, "allModels": all_ids, "total": len(selected_list), "config": saved}
+def _get_korva_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _KORVA_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _KORVA_LOCKS[loop] = lock
+    return lock
 
 
-def _rate_to_speed(rate: str) -> float:
+def _korva_speed(rate: str) -> float:
     raw = (rate or "").strip().rstrip("%")
     try:
         pct = float(raw)
     except ValueError:
-        return 1.06
-    return round(max(0.75, min(1.35, 1.0 + pct / 100.0)), 2)
+        return 1.05
+    return round(max(0.7, min(1.5, 1.05 * (1.0 + pct / 100.0))), 2)
 
 
-async def _synthesize_ckey(text: str, model: str, voice_name: str, rate: str, out_path: Path) -> None:
-    cfg = get_ckey_tts_secret_config()
-    api_key = cfg["apiKey"]
-    if not api_key:
-        raise RuntimeError("No TTS API key is configured. Open API → TTS to configure.")
-    raw_base = str(cfg.get("baseUrl") or "").strip().rstrip("/")
-    url = f"{raw_base}/audio/speech" if raw_base else "https://api.openai.com/v1/audio/speech"
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Accept": "audio/mpeg"}
-    payload = {
-        "model": model,
-        "input": text,
-        "voice": voice_name or "alloy",
-        "response_format": "mp3",
-        "speed": _rate_to_speed(rate),
-    }
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as session:
-        async with session.post(url, json=payload, headers=headers) as resp:
-            if resp.status != 200:
-                detail = (await resp.text())[:240]
-                raise RuntimeError(f"TTS API failed (HTTP {resp.status}): {detail}")
-            audio_bytes = await resp.read()
-            if not audio_bytes:
-                raise RuntimeError("TTS API returned empty audio.")
-            out_path.write_bytes(audio_bytes)
+def _korva_steps() -> int:
+    raw = (os.environ.get("STUDIO_LOCAL_TTS_STEPS") or "").strip()
+    if not raw:
+        return 12
+    try:
+        return max(4, min(32, int(raw)))
+    except ValueError:
+        return 12
 
 
-async def synthesize_preview(voice: str, rate: str = "+6%", text: str | None = None) -> bytes:
-    """Synthesize a short MP3 sample so users can audition voices directly in Video Studio."""
-    sample = (text or "").strip()[:260] or _PREVIEW_DEFAULT_TEXT
-    with tempfile.TemporaryDirectory() as tmp:
-        out_path = Path(tmp) / "preview.mp3"
-        await _synthesize_one(sample, voice, rate, out_path)
-        if not out_path.is_file() or out_path.stat().st_size == 0:
-            raise RuntimeError("Không tạo được file nghe thử giọng đọc.")
-        return out_path.read_bytes()
+def _korva_threads() -> int:
+    raw = (os.environ.get("STUDIO_LOCAL_TTS_THREADS") or "").strip()
+    if raw:
+        try:
+            return max(1, min(8, int(raw)))
+        except ValueError:
+            pass
+    return min(max((os.cpu_count() or 4) // 2, 1), 4)
+
+
+def _korva_hf_home() -> Path:
+    raw = (os.environ.get("HF_HOME") or "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return config.RUNTIME_DIR / "models" / "huggingface"
+
+
+def _has_cached_korva_model(hf_home: Path) -> bool:
+    from .korva_worker import find_cached_assets_dir
+
+    return find_cached_assets_dir(hf_home) is not None
 
 
 def probe_audio_duration(path: Path) -> float:
@@ -361,37 +159,8 @@ def probe_audio_duration(path: Path) -> float:
         return 0.0
 
 
-def _chunk_tts_text(text: str, limit: int = 180) -> list[str]:
-    words = text.split()
-    chunks: list[str] = []
-    cur = ""
-    for w in words:
-        nxt = f"{cur} {w}".strip()
-        if len(nxt) > limit and cur:
-            chunks.append(cur)
-            cur = w
-        else:
-            cur = nxt
-    if cur:
-        chunks.append(cur)
-    return chunks or [text[:limit]]
-
-
-async def _synthesize_google_tts(text: str, lang: str, out_path: Path) -> None:
-    parts: list[bytes] = []
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
-        for chunk in _chunk_tts_text(text, 180):
-            qs = urlencode({"ie": "UTF-8", "client": "tw-ob", "tl": lang, "q": chunk})
-            url = f"https://translate.google.com/translate_tts?{qs}"
-            async with session.get(url, headers={"User-Agent": "Mozilla/5.0"}) as resp:
-                if resp.status != 200:
-                    raise RuntimeError(f"Google TTS HTTP {resp.status}")
-                parts.append(await resp.read())
-    out_path.write_bytes(b"".join(parts))
-
-
 def trim_voice_silence(path: Path) -> float:
-    """Strip leading/trailing and long mid-sentence dead air via FFmpeg (auto-editor pattern)."""
+    """Strip leading/trailing and long mid-sentence dead air via FFmpeg."""
     orig_dur = probe_audio_duration(path)
     if not path.is_file() or not shutil.which("ffmpeg") or orig_dur <= 0.35:
         return orig_dur
@@ -424,121 +193,177 @@ def trim_voice_silence(path: Path) -> float:
     return orig_dur
 
 
-async def _synthesize_vieneu(text: str, voice_name: str, out_path: Path) -> None:
-    api_key = (os.environ.get("STUDIO_VIENEU_API_KEY") or os.environ.get("VIENEU_API_KEY") or "").strip()
-    if not api_key:
-        raise RuntimeError("VieNeu TTS requires STUDIO_VIENEU_API_KEY or VIENEU_API_KEY in .env")
-    base_url = (os.environ.get("STUDIO_VIENEU_BASE_URL") or os.environ.get("VIENEU_BASE_URL") or "https://api.vieneu.io/api/v1").rstrip("/")
-    url = f"{base_url}/audio/speech"
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Accept": "audio/mpeg"}
+def _wav_to_trimmed_mp3(wav_path: Path, mp3_path: Path) -> float:
+    """Convert WAV to trimmed MP3, falling back to untrimmed encode if clip is very short."""
+    try:
+        trim_cmd = [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(wav_path),
+            "-af",
+            "silenceremove=start_periods=1:start_threshold=-44dB:stop_periods=-1:stop_duration=0.22:stop_threshold=-44dB",
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "2",
+            str(mp3_path),
+        ]
+        proc = subprocess.run(trim_cmd, capture_output=True, text=True, check=False, timeout=45)
+        dur = probe_audio_duration(mp3_path) if proc.returncode == 0 else 0.0
+        if dur >= 0.25:
+            return dur
+        raw_cmd = [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(wav_path),
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "2",
+            str(mp3_path),
+        ]
+        proc2 = subprocess.run(raw_cmd, capture_output=True, text=True, check=False, timeout=45)
+        if proc2.returncode != 0:
+            raise RuntimeError(f"FFmpeg WAV-to-MP3 conversion failed: {proc2.stderr[:240]}")
+        return probe_audio_duration(mp3_path)
+    finally:
+        wav_path.unlink(missing_ok=True)
+
+
+async def _run_korva_batch(
+    voice_id: str,
+    rate: str,
+    items: list[tuple[int, str, Path]],
+    on_item_done: Callable[[int], Awaitable[None]] | None = None,
+) -> dict[int, float]:
+    """Run one ephemeral korva_worker subprocess for all missing clips so weights unload on exit."""
+    if not items:
+        return {}
+    if not is_local_tts_available():
+        raise RuntimeError("Local KorvaTTS (korvatts) is not installed in this runtime.")
+    if voice_id not in KORVA_VOICE_IDS:
+        raise RuntimeError(f"Unknown local KorvaTTS voice: {voice_id}")
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("FFmpeg is required to encode local KorvaTTS audio.")
+
+    hf_home = _korva_hf_home()
+    cached = _has_cached_korva_model(hf_home)
+    timeout_s = float(max(90, 35 * len(items)) if cached else max(300, 35 * len(items)))
+
+    item_map: dict[int, tuple[Path, Path]] = {}
+    payload_items: list[dict[str, Any]] = []
+    for idx, text, mp3_path in items:
+        mp3_path.parent.mkdir(parents=True, exist_ok=True)
+        wav_path = mp3_path.with_suffix(".wav")
+        item_map[idx] = (wav_path, mp3_path)
+        payload_items.append({"index": idx, "text": text, "outWav": str(wav_path)})
+
     payload = {
-        "model": (os.environ.get("VIENEU_MODEL") or "vieneu-v4").strip(),
-        "voice": voice_name or "default",
-        "input": text,
-        "response_format": "mp3",
+        "voice": voice_id,
+        "speed": _korva_speed(rate),
+        "steps": _korva_steps(),
+        "threads": _korva_threads(),
+        "seed": 42,
+        "hfHome": str(hf_home),
+        "items": payload_items,
     }
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=40)) as session:
-        async with session.post(url, json=payload, headers=headers) as resp:
-            if resp.status != 200:
-                detail = (await resp.text())[:240]
-                raise RuntimeError(f"VieNeu API failed (HTTP {resp.status}): {detail}")
-            out_path.write_bytes(await resp.read())
+    env = dict(os.environ)
+    env["ORT_LOG_SEVERITY_LEVEL"] = "3"
+    env["HF_HOME"] = str(hf_home)
+    env.setdefault("XDG_CACHE_HOME", str(hf_home.parent / "xdg"))
+    env.setdefault("HOME", str(hf_home.parent))
+    backend_root = str(Path(__file__).resolve().parents[1])
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{backend_root}{os.pathsep}{existing_pp}" if existing_pp else backend_root
+
+    durations: dict[int, float] = {}
+    lock = _get_korva_lock()
+    async with lock:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "app.korva_worker",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+        )
+        try:
+            stdin = proc.stdin
+            stdout = proc.stdout
+            stderr = proc.stderr
+            if stdin is None or stdout is None or stderr is None:
+                raise RuntimeError("Local KorvaTTS subprocess pipes failed to open.")
+            stdin.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+            await stdin.drain()
+            stdin.close()
+
+            async def _drain() -> bytes:
+                stderr_task = asyncio.create_task(stderr.read())
+                while True:
+                    line = await stdout.readline()
+                    if not line:
+                        break
+                    text_line = line.decode("utf-8", errors="replace").strip()
+                    if not text_line:
+                        continue
+                    try:
+                        evt = json.loads(text_line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(evt, dict) and evt.get("ok") and isinstance(evt.get("index"), int):
+                        idx = evt["index"]
+                        paths = item_map.get(idx)
+                        if paths is not None:
+                            wav_path, mp3_path = paths
+                            durations[idx] = await asyncio.to_thread(_wav_to_trimmed_mp3, wav_path, mp3_path)
+                            if on_item_done is not None:
+                                await on_item_done(idx)
+                return await stderr_task
+
+            stderr_bytes = await asyncio.wait_for(_drain(), timeout=timeout_s)
+            rc = await asyncio.wait_for(proc.wait(), timeout=15.0)
+            if rc != 0:
+                detail = stderr_bytes.decode("utf-8", errors="replace").strip()[-320:]
+                raise RuntimeError(f"Local KorvaTTS failed (exit {rc}): {detail or 'unknown error'}")
+        except TimeoutError as exc:
+            proc.kill()
+            await proc.wait()
+            raise RuntimeError("Local KorvaTTS timed out while synthesizing audio.") from exc
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            for wav_path, _mp3_path in item_map.values():
+                wav_path.unlink(missing_ok=True)
+
+    missing = [idx for idx, _text, _mp3 in items if idx not in durations]
+    if missing:
+        raise RuntimeError(f"Local KorvaTTS did not return audio for scene index(es): {missing}")
+    return durations
 
 
-async def _synthesize_elevenlabs(text: str, voice_id: str, out_path: Path) -> None:
-    api_key = (os.environ.get("STUDIO_ELEVENLABS_API_KEY") or os.environ.get("ELEVENLABS_API_KEY") or "").strip()
-    if not api_key:
-        raise RuntimeError("ElevenLabs Adam requires STUDIO_ELEVENLABS_API_KEY or ELEVENLABS_API_KEY in .env")
-    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
-    headers = {"xi-api-key": api_key, "Content-Type": "application/json", "Accept": "audio/mpeg"}
-    payload = {
-        "text": text,
-        "model_id": "eleven_multilingual_v2",
-        "voice_settings": {"stability": 0.45, "similarity_boost": 0.82, "style": 0.35, "use_speaker_boost": True},
-    }
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=40)) as session:
-        async with session.post(url, json=payload, headers=headers) as resp:
-            if resp.status != 200:
-                detail = (await resp.text())[:240]
-                raise RuntimeError(f"ElevenLabs API failed (HTTP {resp.status}): {detail}")
-            out_path.write_bytes(await resp.read())
-
-
-def _detect_lang(text: str, voice: str) -> str:
-    if voice.lower().startswith("vi"):
-        return "vi"
-    if any("\u00c0" <= ch <= "\u1ef9" for ch in text):
-        return "vi"
-    return "en"
-
-
-async def _synthesize_one(text: str, voice: str, rate: str, out_path: Path) -> tuple[float, list[dict[str, Any]]]:
-    safe_rate = rate.strip() if rate and rate.strip() else "+6%"
+async def synthesize_preview(voice: str, rate: str = "+0%", text: str | None = None) -> bytes:
+    """Synthesize a short MP3 sample so users can audition local KorvaTTS voices in Video Studio."""
+    resolved = normalize_voice(voice)
+    if resolved == "none":
+        raise RuntimeError("Chọn một giọng đọc hợp lệ để nghe thử.")
+    safe_rate = rate.strip() if rate and rate.strip() else "+0%"
     if not safe_rate.startswith(("+", "-")):
         safe_rate = f"+{safe_rate}"
-    if voice.startswith("ckey:"):
-        if "|" not in voice[5:]:
-            raise RuntimeError(f"Invalid CKEY voice ID: {voice}")
-        model, voice_name = voice[5:].split("|", 1)
-        await _synthesize_ckey(text, model.strip(), voice_name.strip(), safe_rate, out_path)
-        return await asyncio.to_thread(trim_voice_silence, out_path), []
-    if voice.startswith("vieneu:"):
-        voice_name = voice.split(":", 1)[1].strip() or "default"
-        await _synthesize_vieneu(text, voice_name, out_path)
-        return await asyncio.to_thread(trim_voice_silence, out_path), []
-    if voice.startswith("elevenlabs:"):
-        voice_id = voice.split(":", 1)[1].strip() or "pNInz6obpgDQGcFmaJgB"
-        await _synthesize_elevenlabs(text, voice_id, out_path)
-        return await asyncio.to_thread(trim_voice_silence, out_path), []
-
-    resolved = LEGACY_VOICE_MAP.get(voice, voice)
-    candidates = [resolved] + ([DEFAULT_VOICE] if resolved != DEFAULT_VOICE else [])
-    last_err: Exception | None = None
-    for idx, candidate in enumerate(candidates):
-        for attempt in range(2):
-            try:
-                import edge_tts
-
-                kwargs: dict[str, Any] = {"text": text, "voice": candidate, "rate": safe_rate}
-                if "boundary" in inspect.signature(edge_tts.Communicate.__init__).parameters:
-                    kwargs["boundary"] = "WordBoundary"
-                communicate = edge_tts.Communicate(**kwargs)
-                audio_parts: list[bytes] = []
-                words: list[dict[str, Any]] = []
-                async for chunk in communicate.stream():
-                    ctype = chunk.get("type")
-                    if ctype == "audio":
-                        data = chunk.get("data")
-                        if isinstance(data, (bytes, bytearray)):
-                            audio_parts.append(bytes(data))
-                    elif ctype == "WordBoundary":
-                        word_text = str(chunk.get("text") or "").strip()
-                        if word_text:
-                            offset_s = float(chunk.get("offset") or 0.0) / 1e7
-                            dur_s = float(chunk.get("duration") or 0.0) / 1e7
-                            words.append({"text": word_text, "start": round(offset_s, 3), "end": round(offset_s + dur_s, 3)})
-                if not audio_parts:
-                    raise RuntimeError("edge-tts returned no audio chunks")
-                out_path.write_bytes(b"".join(audio_parts))
-                orig_dur = await asyncio.to_thread(probe_audio_duration, out_path)
-                trimmed_dur = await asyncio.to_thread(trim_voice_silence, out_path)
-                if words and orig_dur > 0.1 and trimmed_dur > 0.1:
-                    scale = trimmed_dur / orig_dur
-                    for w in words:
-                        w["start"] = round(max(0.0, min(trimmed_dur, float(w["start"]) * scale)), 3)
-                        w["end"] = round(max(w["start"], min(trimmed_dur, float(w["end"]) * scale)), 3)
-                return trimmed_dur, words
-            except Exception as err:
-                last_err = err
-                if attempt == 0:
-                    await asyncio.sleep(0.8)
-                elif idx + 1 < len(candidates):
-                    log.warning("edge-tts voice %s failed (%s); retrying with %s", candidate, err, candidates[idx + 1])
-
-    lang = _detect_lang(text, voice)
-    log.warning("edge-tts failed (%s); falling back to Google TTS (%s)", last_err, lang)
-    await _synthesize_google_tts(text, lang, out_path)
-    return await asyncio.to_thread(trim_voice_silence, out_path), []
+    sample = (text or "").strip()[:260] or _PREVIEW_DEFAULT_TEXT
+    with tempfile.TemporaryDirectory() as tmp:
+        out_path = Path(tmp) / "preview.mp3"
+        await _run_korva_batch(resolved.removeprefix("korva:"), safe_rate, [(0, sample, out_path)])
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            raise RuntimeError("Không tạo được file nghe thử giọng đọc.")
+        return out_path.read_bytes()
 
 
 def _concat_with_padding(clips: list[tuple[Path, float]], out_path: Path) -> Path:
@@ -575,44 +400,63 @@ async def synthesize_storyboard_voiceover(
     work_dir: Path,
     beat_pause: float = 0.15,
     min_scene_duration: float = 1.5,
+    on_progress: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
-    """Synthesize per-scene cloud TTS clips in parallel and lock storyboard timings to actual speech."""
-    if not voice or voice == "none":
+    """Synthesize per-scene local KorvaTTS clips with SHA-256 disk caching and one ephemeral batch worker."""
+    resolved_voice = normalize_voice(voice)
+    if resolved_voice == "none":
         raise ValueError("Voiceover is disabled.")
-    if not is_tts_available():
-        raise RuntimeError("edge-tts is not installed in this runtime.")
+    if not is_local_tts_available():
+        raise RuntimeError("Local KorvaTTS (korvatts) is not installed in this runtime.")
     if not scenes:
         raise ValueError("Storyboard has no scenes for voiceover.")
 
     tts_dir = work_dir / "tts"
     tts_dir.mkdir(parents=True, exist_ok=True)
+    texts = [str(scene.get("voiceover") or scene.get("caption") or scene.get("title") or "").strip() for scene in scenes]
+    total = len(texts)
+    done_count = 0
 
-    texts: list[str] = []
-    for scene in scenes:
-        spoken = str(scene.get("voiceover") or scene.get("caption") or scene.get("title") or "").strip()
-        texts.append(spoken)
+    def _mark_done() -> None:
+        nonlocal done_count
+        done_count += 1
+        if on_progress is not None:
+            on_progress(done_count / max(1, total))
 
-    async def _gen_idx(idx: int, text: str) -> tuple[Path, float, list[dict[str, Any]]]:
-        clip = tts_dir / f"scene_{idx + 1}.mp3"
+    cached_results: dict[int, tuple[Path, float]] = {}
+    missing_items: list[tuple[int, str, Path]] = []
+    for idx, text in enumerate(texts):
         if not text:
-            return clip, min_scene_duration, []
-        dur, words = await _synthesize_one(text, voice, rate, clip)
-        return clip, max(min_scene_duration, round(dur + beat_pause, 2)), words
+            cached_results[idx] = (tts_dir / f"scene_{idx + 1}.mp3", min_scene_duration)
+            _mark_done()
+            continue
+        cache_key = hashlib.sha256(f"{resolved_voice}|{rate}|{text}".encode()).hexdigest()[:20]
+        clip = tts_dir / f"clip_{cache_key}.mp3"
+        if clip.is_file():
+            cached_dur = await asyncio.to_thread(probe_audio_duration, clip)
+            if cached_dur > 0.1:
+                cached_results[idx] = (clip, max(min_scene_duration, round(cached_dur + beat_pause, 2)))
+                _mark_done()
+                continue
+        missing_items.append((idx, text, clip))
 
-    # Synthesize sequentially with a tiny gap to avoid Microsoft Edge-TTS burst 1006 throttling.
-    results: list[tuple[Path, float, list[dict[str, Any]]]] = []
-    for i, t in enumerate(texts):
-        if i > 0:
-            await asyncio.sleep(0.35)
-        results.append(await _gen_idx(i, t))
+    if missing_items:
+
+        async def _on_item_done(_idx: int) -> None:
+            _mark_done()
+
+        durs = await _run_korva_batch(resolved_voice.removeprefix("korva:"), rate, missing_items, on_item_done=_on_item_done)
+        for idx, _text, clip in missing_items:
+            cached_results[idx] = (clip, max(min_scene_duration, round(durs[idx] + beat_pause, 2)))
 
     synced_scenes: list[dict[str, Any]] = []
     clips: list[tuple[Path, float]] = []
     cursor = 0.0
-    for scene, (clip_path, target_dur, words) in zip(scenes, results, strict=True):
+    for idx, scene in enumerate(scenes):
+        clip_path, target_dur = cached_results[idx]
         start = round(cursor, 2)
         end = round(cursor + target_dur, 2)
-        synced_scenes.append({**scene, "start": start, "end": end, "words": words})
+        synced_scenes.append({**scene, "start": start, "end": end, "words": []})
         clips.append((clip_path, end - start))
         cursor = end
 
@@ -628,7 +472,6 @@ def generate_builtin_bgm(mood: str, duration: float, out_path: Path) -> Path | N
     dur = max(2.0, round(float(duration), 2))
     fade_out = max(0.2, round(dur - 0.9, 2))
     if mood == "upbeat":
-        # Warm, restrained 120 BPM editorial groove (soft low-pass so synths never sound harsh or chiptune).
         expr = (
             "0.22*sin(2*PI*(50+70*exp(-24*mod(t,0.5)))*mod(t,0.5))*exp(-8*mod(t,0.5))"
             "+0.025*sin(2*PI*3200*t)*exp(-48*mod(t+0.25,0.5))"
@@ -639,7 +482,6 @@ def generate_builtin_bgm(mood: str, duration: float, out_path: Path) -> Path | N
         )
         af = f"lowpass=f=2600,aecho=0.8:0.65:150:0.18,afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out}:d=0.8"
     else:
-        # Warm cinematic documentary underscore: deep cello-like fifth & octave drone with slow breathing swell.
         expr = (
             "0.22*(0.72+0.28*sin(2*PI*0.18*t))*(0.46*sin(2*PI*110*t)+0.30*sin(2*PI*164.81*t)+0.22*sin(2*PI*220*t)+0.12*sin(2*PI*261.63*t))"
         )
@@ -683,7 +525,6 @@ def generate_sfx_track(scenes: list[dict[str, Any]], duration: float, out_path: 
         end = min(dur, max(start + 0.3, float(sc.get("end") or dur)))
         layout = str(sc.get("layout") or "").strip().lower()
         if i == 0:
-            # Punchy opening hook impact so the very first second grabs attention.
             if dur > 0.35:
                 events.append((40, "impact"))
         elif start < dur - 0.1:
@@ -710,7 +551,6 @@ def generate_sfx_track(scenes: list[dict[str, Any]], duration: float, out_path: 
     if not events:
         return None
 
-    # Cap total SFX nodes to keep FFmpeg graph fast.
     events = events[:28]
     kind_specs: dict[str, tuple[str, float]] = {
         "impact": (
@@ -809,11 +649,11 @@ def mix_video_audio(
         next_idx += 1
 
     if len(mix_labels) == 1:
-        filters.append(f"{mix_labels[0]}loudnorm=I=-16:TP=-1.5:LRA=11[aout]")
+        filters.append(f"{mix_labels[0]}loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[aout]")
     else:
         filters.append(
             f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=2:normalize=0,"
-            "loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
+            "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[aout]"
         )
     cmd.extend(["-filter_complex", ";".join(filters), "-map", "0:v:0", "-map", "[aout]"])
 
@@ -823,6 +663,10 @@ def mix_video_audio(
             "copy",
             "-c:a",
             "aac",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
             "-b:a",
             "192k",
             "-shortest",

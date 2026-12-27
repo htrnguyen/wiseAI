@@ -115,7 +115,7 @@ def _video_3d_graph() -> dict[str, Any]:
                 "aspect": "9:16",
                 "duration": 8,
                 "fps": 24,
-                "voice": "en-US-AndrewMultilingualNeural",
+                "voice": "korva:hoang_nam",
                 "bgm": "upbeat",
                 "hud": False,
                 "captions": False,

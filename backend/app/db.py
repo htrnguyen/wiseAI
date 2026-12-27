@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS video3d_projects (
   duration REAL NOT NULL DEFAULT 8.0, fps INTEGER NOT NULL DEFAULT 30,
   assets TEXT NOT NULL DEFAULT '[]', script_json TEXT NOT NULL DEFAULT '[]',
   scene_code TEXT NOT NULL DEFAULT '', audio_asset TEXT,
-  voice TEXT NOT NULL DEFAULT 'en-US-AndrewMultilingualNeural',
+  voice TEXT NOT NULL DEFAULT 'korva:hoang_nam',
   voice_rate TEXT NOT NULL DEFAULT '+6%',
   bgm TEXT NOT NULL DEFAULT 'upbeat',
   hud INTEGER NOT NULL DEFAULT 0,
@@ -76,7 +76,7 @@ def init() -> None:
         _conn.execute("ALTER TABLE run_nodes ADD COLUMN result TEXT")
     v3d_columns = {row["name"] for row in _conn.execute("PRAGMA table_info(video3d_projects)")}
     for col, ddl in (
-        ("voice", "TEXT NOT NULL DEFAULT 'en-US-AndrewMultilingualNeural'"),
+        ("voice", "TEXT NOT NULL DEFAULT 'korva:hoang_nam'"),
         ("voice_rate", "TEXT NOT NULL DEFAULT '+6%'"),
         ("bgm", "TEXT NOT NULL DEFAULT 'upbeat'"),
         ("hud", "INTEGER NOT NULL DEFAULT 1"),
@@ -172,7 +172,7 @@ def _decode_video3d(row: dict[str, Any] | None) -> dict[str, Any] | None:
     row["script"] = json.loads(row.pop("script_json", "[]") or "[]")
     row["captions"] = bool(row["captions"])
     row["hud"] = bool(row.get("hud", 1))
-    row["voice"] = row.get("voice") or "en-US-AndrewMultilingualNeural"
+    row["voice"] = row.get("voice") or "korva:hoang_nam"
     row["voice_rate"] = row.get("voice_rate") or "+6%"
     row["bgm"] = row.get("bgm") or "upbeat"
     return row
@@ -204,7 +204,7 @@ def insert_video3d(
     script: list[dict[str, Any]] | None = None,
     scene_code: str = "",
     audio_asset: str | None = None,
-    voice: str = "en-US-AndrewMultilingualNeural",
+    voice: str = "korva:hoang_nam",
     voice_rate: str = "+6%",
     bgm: str = "upbeat",
     hud: bool = False,
