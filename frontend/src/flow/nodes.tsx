@@ -738,8 +738,6 @@ export const NoteNode = memo(function NoteNode({ id, data, selected }: NodeProps
 // ---------- 3D Studio Motion Video ----------
 const VIDEO_STYLE_LABEL: Record<string, string> = {
   editorial: "3D Studio Motion",
-  hybrid: "3D Studio Motion",
-  stickman_light: "3D Studio Motion",
 };
 
 export const Video3DNode = memo(function Video3DNode({ id, data, selected }: NodeProps<Video3DFlowNode>) {

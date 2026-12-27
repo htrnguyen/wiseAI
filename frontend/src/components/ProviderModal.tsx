@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Search,
   Trash2,
-  Volume2,
 } from "lucide-react";
 import {
   api,
@@ -20,7 +19,6 @@ import {
   type ProviderMode,
   type ProviderModels,
   type ProviderStatus,
-  type TtsEndpointStatus,
 } from "../lib/api";
 import { useLive } from "../lib/events";
 import { Button, Field, IconButton, Modal, Segmented, cx, inputClass, selectClass, toast } from "./ui";
@@ -38,10 +36,8 @@ const PROVIDER_MODES: { value: ProviderMode; label: string; hint: string }[] = [
 const ENDPOINT_LABEL: Record<EndpointKind, string> = {
   llm: "LLM",
   image: "Image",
-  tts: "TTS",
 };
 
-const TTS_VOICE_PRESETS = ["alloy", "onyx", "nova", "coral", "shimmer", "echo", "fable", "sage", "ash"];
 const MAX_VISIBLE_MODELS = 120;
 
 interface EndpointDraft {
@@ -52,7 +48,6 @@ interface EndpointDraft {
   copyKeyFrom: EndpointKind | null;
   model: string;
   editModel: string;
-  voice: string;
   multiImageEdit: boolean;
   maxConcurrency: number;
 }
@@ -65,7 +60,6 @@ const EMPTY_DRAFT: EndpointDraft = {
   copyKeyFrom: null,
   model: "",
   editModel: "",
-  voice: "alloy",
   multiImageEdit: false,
   maxConcurrency: 6,
 };
@@ -87,7 +81,6 @@ function savedMeta(
 ): { configured: boolean; hasStoredKey: boolean; hasEnvKey: boolean; apiKeyPreview: string } {
   const ep = status?.endpoints?.[kind];
   if (ep) return ep;
-  if (kind === "tts") return { configured: false, hasStoredKey: false, hasEnvKey: false, apiKeyPreview: "" };
   return {
     configured: Boolean(status?.configured),
     hasStoredKey: Boolean(status?.hasStoredKey),
@@ -99,7 +92,6 @@ function savedMeta(
 function buildDrafts(p: ProviderStatus): Record<EndpointKind, EndpointDraft> {
   const llm: EndpointStatus | undefined = p.endpoints?.llm;
   const img: EndpointStatus | undefined = p.endpoints?.image;
-  const tts: TtsEndpointStatus | undefined = p.endpoints?.tts;
   return {
     llm: {
       ...EMPTY_DRAFT,
@@ -116,13 +108,6 @@ function buildDrafts(p: ProviderStatus): Record<EndpointKind, EndpointDraft> {
       multiImageEdit: img?.multiImageEdit ?? p.multiImageEdit,
       maxConcurrency: img?.maxConcurrency ?? p.maxConcurrency ?? 6,
     },
-    tts: {
-      ...EMPTY_DRAFT,
-      providerMode: tts?.providerMode ?? (tts?.baseUrl ? "custom_openai" : "auto"),
-      apiBase: tts?.baseUrl ?? "",
-      model: tts?.model ?? "",
-      voice: tts?.voice || "alloy",
-    },
   };
 }
 
@@ -131,7 +116,6 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
   const [drafts, setDrafts] = useState<Record<EndpointKind, EndpointDraft>>({
     llm: { ...EMPTY_DRAFT, model: "openai/gpt-4o-mini" },
     image: { ...EMPTY_DRAFT, model: "openai/gpt-image-1" },
-    tts: { ...EMPTY_DRAFT },
   });
   const [showKey, setShowKey] = useState(false);
   const [current, setCurrent] = useState<ProviderStatus | null>(null);
@@ -147,8 +131,6 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
   const [testingKind, setTestingKind] = useState<EndpointKind | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const reqIdRef = useRef(0);
-  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
-  const previewUrlRef = useRef<string | null>(null);
 
   const curDraft = drafts[activeEp];
   const curMeta = savedMeta(current, activeEp);
@@ -174,7 +156,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
         if (reqId !== reqIdRef.current) return;
         setModelsByEp((prev) => ({ ...prev, [kind]: res }));
         if (!silent) {
-          const count = kind === "image" ? res.imageModels.length : kind === "tts" ? (res.ttsModels?.length ?? 0) : res.textModels.length;
+          const count = kind === "image" ? res.imageModels.length : res.textModels.length;
           toast(`Loaded ${res.total} models (${count} ${ENDPOINT_LABEL[kind]})`);
         }
       } catch (e) {
@@ -190,17 +172,9 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
   );
 
   useEffect(() => {
-    return () => {
-      previewAudioRef.current?.pause();
-      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
     if (!open) {
       setLoadedSettings(false);
       setShowKey(false);
-      previewAudioRef.current?.pause();
       return;
     }
     setTestResult(null);
@@ -227,7 +201,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
       curDraft.copyKeyFrom !== null ||
       (curMeta.configured && !curDraft.clearStoredKey);
     if (!hasKey || !isValidOptionalUrl(curDraft.apiBase)) return;
-    if (activeEp !== "tts" && curDraft.providerMode === "azure" && !curDraft.apiBase.trim()) return;
+    if (curDraft.providerMode === "azure" && !curDraft.apiBase.trim()) return;
 
     const timer = window.setTimeout(() => {
       void fetchModels(activeEp, curDraft, true);
@@ -265,7 +239,6 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
     try {
       const llmD = drafts.llm;
       const imgD = drafts.image;
-      const ttsD = drafts.tts;
       const res = await api.saveSettings({
         provider: {
           llm: {
@@ -287,21 +260,12 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
             multiImageEdit: imgD.multiImageEdit,
             maxConcurrency: imgD.maxConcurrency,
           },
-          tts: {
-            providerMode: ttsD.providerMode,
-            apiBase: ttsD.apiBase.trim(),
-            apiKey: ttsD.apiKey.trim() || undefined,
-            clearApiKey: ttsD.clearStoredKey,
-            copyKeyFrom: ttsD.apiKey.trim() ? undefined : ttsD.copyKeyFrom ?? undefined,
-            model: ttsD.model.trim(),
-            voice: ttsD.voice.trim() || "alloy",
-          },
         },
       });
       setCurrent(res.provider);
       setDrafts(buildDrafts(res.provider));
       useLive.setState({ provider: res.provider });
-      toast("API settings saved (LLM / Image / TTS)");
+      toast("API settings saved (LLM / Image)");
       return res.provider;
     } catch (e) {
       toast((e as Error).message, { tone: "error" });
@@ -322,24 +286,6 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
     try {
       const saved = await saveConfig();
       if (!saved) return;
-      if (kind === "tts") {
-        const ttsModel = drafts.tts.model.trim() || saved.endpoints?.tts.model || "";
-        const ttsVoice = drafts.tts.voice.trim() || saved.endpoints?.tts.voice || "alloy";
-        if (!ttsModel) {
-          setTestResult({ ok: false, message: "Enter or select a TTS Model ID before testing." });
-          return;
-        }
-        const blob = await api.video3d.previewVoice({ voice: `ckey:${ttsModel}|${ttsVoice}`, rate: "+6%" });
-        previewAudioRef.current?.pause();
-        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-        const url = URL.createObjectURL(blob);
-        previewUrlRef.current = url;
-        const audio = new Audio(url);
-        previewAudioRef.current = audio;
-        await audio.play();
-        setTestResult({ ok: true, message: `TTS works: ${ttsModel} (${ttsVoice}) — playing preview` });
-        return;
-      }
       const apiKind = kind === "llm" ? "text" : "image";
       const result = await api.testProvider(apiKind);
       const extra = kind === "image" && result.bytes ? ` (${Math.round(result.bytes / 1024)} KB PNG)` : "";
@@ -355,10 +301,6 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
     if (!curModels) return [];
     if (showAllModels) return curModels.allModels;
     if (activeEp === "image") return curModels.imageModels;
-    if (activeEp === "tts") {
-      const ttsList = curModels.ttsModels ?? [];
-      return ttsList.length ? ttsList : curModels.allModels;
-    }
     return curModels.textModels;
   }, [curModels, activeEp, showAllModels]);
 
@@ -383,7 +325,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
           ? `From .env: ${curMeta.apiKeyPreview}`
           : "Not configured yet";
 
-  const otherKinds = (["llm", "image", "tts"] as EndpointKind[]).filter((k) => k !== activeEp);
+  const otherKinds = (["llm", "image"] as EndpointKind[]).filter((k) => k !== activeEp);
   const modeHint = PROVIDER_MODES.find((m) => m.value === curDraft.providerMode)?.hint;
   const busy = saving || testingKind !== null;
 
@@ -391,14 +333,14 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
     <Modal
       open={open}
       onClose={onClose}
-      title="API Provider Settings (LLM · Image · TTS)"
+      title="API Provider Settings (LLM · Image)"
       size="wide"
       footer={
         <div className={s.footerRow}>
           <div className={s.footerGroup}>
             <Button
               size="sm"
-              icon={activeEp === "llm" ? <PlugZap size={14} /> : activeEp === "image" ? <ImageIcon size={14} /> : <Volume2 size={14} />}
+              icon={activeEp === "llm" ? <PlugZap size={14} /> : <ImageIcon size={14} />}
               loading={testingKind === activeEp}
               disabled={busy}
               onClick={() => void handleTest(activeEp)}
@@ -417,12 +359,12 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
         </div>
       }
     >
-      {/* Top 3-Endpoint Tab Selector */}
+      {/* Top 2-Endpoint Tab Selector */}
       <div className={s.endpointTabs} role="tablist" aria-label="API Endpoints">
-        {(["llm", "image", "tts"] as EndpointKind[]).map((kind) => {
+        {(["llm", "image"] as EndpointKind[]).map((kind) => {
           const meta = savedMeta(current, kind);
           const isReady = meta.configured || drafts[kind].apiKey.trim().length > 0 || drafts[kind].copyKeyFrom !== null;
-          const Icon = kind === "llm" ? MessageSquareText : kind === "image" ? ImageIcon : Volume2;
+          const Icon = kind === "llm" ? MessageSquareText : ImageIcon;
           return (
             <button
               key={kind}
@@ -478,11 +420,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
 
           <Field
             label="API Base URL"
-            hint={
-              activeEp === "tts"
-                ? "Leave blank for official OpenAI /audio/speech or enter an OpenAI-compatible Base URL."
-                : "Leave blank for official endpoints. Supports /models and /v1/models fallback."
-            }
+            hint="Leave blank for official endpoints. Supports /models and /v1/models fallback."
           >
             <input
               className={cx(inputClass, s.monoInput)}
@@ -580,38 +518,12 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
                 </label>
               </>
             )}
-            {activeEp === "tts" && (
-              <>
-                <Field label="TTS model ID" hint="Any OpenAI-compatible /audio/speech model ID.">
-                  <input
-                    className={cx(inputClass, s.monoInput)}
-                    placeholder="gpt-4o-mini-tts"
-                    value={curDraft.model}
-                    onChange={(e) => updateDraft("tts", { model: e.target.value })}
-                  />
-                </Field>
-                <Field label="Voice ID" hint="Pick a preset or enter a provider Voice ID.">
-                  <input
-                    className={cx(inputClass, s.monoInput)}
-                    list="modal-tts-voice-list"
-                    placeholder="alloy"
-                    value={curDraft.voice}
-                    onChange={(e) => updateDraft("tts", { voice: e.target.value })}
-                  />
-                  <datalist id="modal-tts-voice-list">
-                    {TTS_VOICE_PRESETS.map((v) => (
-                      <option key={v} value={v} />
-                    ))}
-                  </datalist>
-                </Field>
-              </>
-            )}
           </div>
 
           <div className={s.securityNote}>
             <KeyRound size={15} />
             <span>
-              All 3 API keys are stored separately in local SQLite and never sent back to the browser. Copy runs server-side.
+              Both API keys are stored separately in local SQLite and never sent back to the browser. Copy runs server-side. Voiceover runs locally with KorvaTTS (zero idle RAM).
             </span>
           </div>
         </div>
@@ -649,11 +561,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
                 {
                   value: "filtered",
                   label: `${ENDPOINT_LABEL[activeEp]} (${
-                    activeEp === "image"
-                      ? curModels?.imageModels.length ?? 0
-                      : activeEp === "tts"
-                        ? curModels?.ttsModels?.length ?? 0
-                        : curModels?.textModels.length ?? 0
+                    activeEp === "image" ? (curModels?.imageModels.length ?? 0) : (curModels?.textModels.length ?? 0)
                   })`,
                 },
                 { value: "all", label: `All (${curModels?.allModels.length ?? 0})` },

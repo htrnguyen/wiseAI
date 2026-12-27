@@ -95,7 +95,7 @@ export interface FileInfo {
   meta: StudioMeta | null;
 }
 
-export type EndpointKind = "llm" | "image" | "tts";
+export type EndpointKind = "llm" | "image";
 
 export interface EndpointStatus {
   configured: boolean;
@@ -110,22 +110,9 @@ export interface EndpointStatus {
   maxConcurrency?: number;
 }
 
-export interface TtsEndpointStatus {
-  providerMode?: ProviderMode;
-  configured: boolean;
-  hasStoredKey: boolean;
-  hasEnvKey: boolean;
-  apiKeyPreview: string;
-  baseUrl: string;
-  model: string;
-  voice: string;
-  models: string[];
-}
-
 export interface ProviderEndpoints {
   llm: EndpointStatus;
   image: EndpointStatus;
-  tts: TtsEndpointStatus;
 }
 
 export interface ProviderStatus {
@@ -151,7 +138,6 @@ export interface EndpointSettingsPatch {
   copyKeyFrom?: EndpointKind;
   model?: string;
   editModel?: string;
-  voice?: string;
   multiImageEdit?: boolean;
   maxConcurrency?: number;
 }
@@ -168,13 +154,11 @@ export interface ProviderSettingsPatch {
   maxConcurrency?: number;
   llm?: EndpointSettingsPatch;
   image?: EndpointSettingsPatch;
-  tts?: EndpointSettingsPatch;
 }
 
 export interface ProviderModels {
   imageModels: string[];
   textModels: string[];
-  ttsModels?: string[];
   allModels: string[];
   total: number;
   endpoint?: string;
@@ -202,7 +186,7 @@ export interface Status {
 /** "note" is a sticky note on the canvas; it never runs and has no connections. */
 export type NodeType = "image" | "kol" | "product" | "generate" | "removeBackground" | "promptPlan" | "video3d" | "note";
 
-export type Video3DStyle = "editorial" | "hybrid" | "stickman_light";
+export type Video3DStyle = "editorial";
 export type Video3DAspect = "9:16" | "1:1" | "16:9" | "4:5";
 export type Video3DBgm = "upbeat" | "ambient" | "custom" | "none";
 
@@ -226,7 +210,6 @@ export interface Video3DScene {
   stat?: string;
   subtitle?: string;
   badge?: string;
-  imageKey?: string;
   items?: { label: string; detail?: string; value?: number; unit?: string; good?: boolean | null }[];
   title: string;
   start: number;
@@ -235,7 +218,7 @@ export interface Video3DScene {
   visual: string;
   caption: string;
   voiceover?: string;
-  visualPrompt?: string;
+  svg?: string;
   motion: string;
 }
 
@@ -249,7 +232,6 @@ export interface Video3DProject {
   fps: number;
   assets: Asset[];
   script: Video3DScene[];
-  sceneCode: string;
   audioAsset: string | null;
   voice: string;
   voiceRate: string;
@@ -426,19 +408,9 @@ export interface CreateRequest extends GenerateSettings {
   folder: string | null;
 }
 
-export interface CkeyTtsConfig {
-  baseUrl: string;
-  configured: boolean;
-  apiKeyPreview: string;
-  model: string;
-  voice: string;
-  models: string[];
-}
-
 export interface Video3DPresetsResponse {
   presets: Video3DPreset[];
   voices: Video3DVoiceOption[];
-  ttsConfig?: CkeyTtsConfig;
   bgmOptions: { id: Video3DBgm; label: string }[];
   ttsAvailable: boolean;
   playwrightAvailable: boolean;
@@ -542,15 +514,6 @@ export const api = {
 
   video3d: {
     presets: () => request<Video3DPresetsResponse>("GET", "/api/video3d/presets"),
-    ttsConfig: () => request<CkeyTtsConfig>("GET", "/api/video3d/tts-config"),
-    saveTtsConfig: (body: { baseUrl?: string; apiKey?: string; model?: string; voice?: string }) =>
-      request<{ config: CkeyTtsConfig; voices: Video3DVoiceOption[] }>("PUT", "/api/video3d/tts-config", body),
-    loadTtsModels: (body: { baseUrl?: string; apiKey?: string }) =>
-      request<{ models: string[]; allModels: string[]; total: number; config: CkeyTtsConfig; voices: Video3DVoiceOption[] }>(
-        "POST",
-        "/api/video3d/tts-models",
-        body,
-      ),
     previewVoice: async (body: { voice: string; rate?: string; text?: string }): Promise<Blob> => {
       const res = await fetch("/api/video3d/tts-preview", {
         method: "POST",
@@ -597,7 +560,6 @@ export const api = {
         fps: number;
         assets: string[];
         script: Video3DScene[];
-        sceneCode: string;
         audioAsset: string | null;
         voice: string;
         voiceRate: string;
@@ -615,8 +577,7 @@ export const api = {
       form.append("file", file);
       return request<Video3DProject>("POST", `/api/video3d/${id}/audio`, form);
     },
-    generateScene: (id: string, codeOverride?: string) =>
-      request<Video3DProject>("POST", `/api/video3d/${id}/generate`, codeOverride ? { codeOverride } : {}),
+    generateScene: (id: string) => request<Video3DProject>("POST", `/api/video3d/${id}/generate`),
     render: (id: string) => request<Video3DProject>("POST", `/api/video3d/${id}/render`),
   },
 };

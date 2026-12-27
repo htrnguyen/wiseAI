@@ -112,7 +112,7 @@ export function defaultData(type: NodeType): FlowNode["data"] {
       aspect: "9:16",
       duration: 8,
       fps: 24,
-      voice: "en-US-AndrewMultilingualNeural",
+      voice: "korva:hoang_nam",
       bgm: "upbeat",
       hud: false,
       captions: false,

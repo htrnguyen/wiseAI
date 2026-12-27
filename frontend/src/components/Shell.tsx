@@ -166,22 +166,6 @@ function ProviderIndicator() {
                 </span>
                 <span className={s.monoVal}>{info?.endpoints?.image.model ?? info?.imageModel}</span>
               </button>
-              <button
-                type="button"
-                className={s.modelRow}
-                onClick={() => {
-                  pop.close();
-                  openProviderModal("tts");
-                }}
-              >
-                <span className={s.epLabel}>
-                  <span className={cx(s.dot, info?.endpoints?.tts.configured ? s.online : s.offline)} />
-                  TTS
-                </span>
-                <span className={s.monoVal}>
-                  {info?.endpoints?.tts.configured ? info.endpoints.tts.model || "Custom TTS" : "Edge-TTS (Free)"}
-                </span>
-              </button>
             </div>
           )}
           <Button

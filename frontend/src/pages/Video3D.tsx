@@ -4,16 +4,13 @@ import {
   ChevronDown,
   ChevronRight,
   Clapperboard,
-  Code2,
   Download,
   Film,
-  KeyRound,
   LayoutList,
   Music2,
   Pause,
   Play,
   Plus,
-  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -29,12 +26,12 @@ import {
   type Video3DStyle,
   type Video3DVoiceOption,
 } from "../lib/api";
-import { useLive, useVideo3DLive } from "../lib/events";
+import { useVideo3DLive } from "../lib/events";
 import { FolderPicker } from "../components/folders/FolderPicker";
 import { Button, IconButton, Segmented, Spinner, cx, selectClass, textareaClass, toast } from "../components/ui";
 import s from "./Video3D.module.css";
 
-type StageTab = "video" | "preview" | "storyboard" | "code";
+type StageTab = "video" | "preview" | "storyboard";
 type PipelineStep = "script" | "build" | "render" | null;
 
 const STATUS_LABEL: Record<Video3DProject["status"], string> = {
@@ -49,12 +46,16 @@ const STATUS_LABEL: Record<Video3DProject["status"], string> = {
 };
 
 const DEFAULT_VOICES: Video3DVoiceOption[] = [
-  { id: "en-US-AndrewMultilingualNeural", label: "Adam Style · Nam trầm HD (Việt/Anh)", lang: "multi" },
-  { id: "en-US-BrianMultilingualNeural", label: "Brian · Nam quảng cáo HD (Việt/Anh)", lang: "multi" },
-  { id: "en-US-AvaMultilingualNeural", label: "Ava · Nữ TikTok HD (Việt/Anh)", lang: "multi" },
-  { id: "en-US-EmmaMultilingualNeural", label: "Emma · Nữ trẻ trung HD (Việt/Anh)", lang: "multi" },
-  { id: "vieneu:default", label: "VieNeu · Giọng Việt Tự Nhiên (cần VIENEU_API_KEY)", lang: "vi" },
-  { id: "elevenlabs:pNInz6obpgDQGcFmaJgB", label: "ElevenLabs · Adam (cần ELEVENLABS_API_KEY)", lang: "multi" },
+  { id: "korva:hoang_nam", label: "Hoàng Nam · MC Nam trầm ấm", lang: "vi" },
+  { id: "korva:quang_huy", label: "Quang Huy · Nam tin tức rõ nét", lang: "vi" },
+  { id: "korva:gia_bao", label: "Gia Bảo · Nam trẻ năng động", lang: "vi" },
+  { id: "korva:huu_dat", label: "Hữu Đạt · Nam kể chuyện", lang: "vi" },
+  { id: "korva:thanh_phong", label: "Thanh Phong · Nam hiện đại", lang: "vi" },
+  { id: "korva:khanh_vy", label: "Khánh Vy · MC Nữ tự nhiên", lang: "vi" },
+  { id: "korva:ngoc_huyen", label: "Ngọc Huyền · Nữ review ấm áp", lang: "vi" },
+  { id: "korva:bao_kim", label: "Bảo Kim · Nữ truyền cảm", lang: "vi" },
+  { id: "korva:phuong_linh", label: "Phương Linh · Nữ trẻ trung", lang: "vi" },
+  { id: "korva:quynh_nhu", label: "Quỳnh Như · Nữ nhẹ nhàng", lang: "vi" },
   { id: "none", label: "No voiceover", lang: "" },
 ];
 
@@ -95,9 +96,6 @@ export function Video3D() {
   const [projects, setProjects] = useState<Video3DProject[]>([]);
   const [project, setProject] = useState<Video3DProject | null>(null);
   const [voices, setVoices] = useState<Video3DVoiceOption[]>(DEFAULT_VOICES);
-  const ttsEndpoint = useLive((st) => st.provider?.endpoints?.tts);
-  const openProviderModal = useLive((st) => st.openProviderModal);
-  const ttsConfigured = ttsEndpoint?.configured === true;
   const [previewBusy, setPreviewBusy] = useState(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
@@ -107,10 +105,9 @@ export function Video3D() {
     tts: true,
   });
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<"pipeline" | "script" | "saveCode" | "audio" | null>(null);
+  const [busy, setBusy] = useState<"pipeline" | "script" | "audio" | null>(null);
   const [pipelineStep, setPipelineStep] = useState<PipelineStep>(null);
   const [stageTab, setStageTab] = useState<StageTab>("video");
-  const [codeDraft, setCodeDraft] = useState("");
   const [sceneRev, setSceneRev] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [playTime, setPlayTime] = useState(0);
@@ -136,7 +133,6 @@ export function Video3D() {
       const target = id ? list.find((p) => p.id === id) ?? (await api.video3d.get(id).catch(() => null)) : list[0] ?? null;
       if (target) {
         setProject(target);
-        setCodeDraft(target.sceneCode);
         if (target.videoUrl) setStageTab("video");
         else if (target.sceneUrl) setStageTab("preview");
         else if (target.script.length) setStageTab("storyboard");
@@ -160,8 +156,7 @@ export function Video3D() {
     setProject((prev) => {
       if (!prev || prev.id !== liveEvent.id) return prev;
       const merged = { ...prev, ...liveEvent } as Video3DProject;
-      if (liveEvent.sceneCode && liveEvent.sceneCode !== prev.sceneCode) {
-        setCodeDraft(liveEvent.sceneCode);
+      if (liveEvent.sceneUrl && liveEvent.status === "ready" && prev.status === "generating") {
         setSceneRev((n) => n + 1);
       }
       if (liveEvent.videoUrl && (!prev.videoUrl || (liveEvent.status === "done" && prev.status === "rendering"))) {
@@ -212,7 +207,6 @@ export function Video3D() {
         duration: 45,
       });
       syncProject(created);
-      setCodeDraft("");
       setPlayTime(0);
       setPlaying(false);
       setStageTab("video");
@@ -229,7 +223,6 @@ export function Video3D() {
       const next = projects.filter((p) => p.id !== project.id);
       setProjects(next);
       setProject(next[0] ?? null);
-      setCodeDraft(next[0]?.sceneCode ?? "");
       setPlayTime(0);
       setPlaying(false);
       navigate(next[0] ? `/video3d/${next[0].id}` : "/video3d", { replace: true });
@@ -259,20 +252,8 @@ export function Video3D() {
     };
   }, []);
 
-  // Keep voice dropdown synced whenever user saves TTS settings in the unified API modal.
-  const ttsSyncKey = `${ttsEndpoint?.configured ? 1 : 0}|${ttsEndpoint?.model ?? ""}|${ttsEndpoint?.voice ?? ""}`;
-  useEffect(() => {
-    if (!ttsEndpoint) return;
-    void api.video3d
-      .presets()
-      .then((meta) => {
-        if (meta.voices?.length) setVoices(meta.voices);
-      })
-      .catch(() => {});
-  }, [ttsSyncKey, ttsEndpoint]);
-
   async function handlePreviewVoice() {
-    const voice = project?.voice ?? "en-US-AndrewMultilingualNeural";
+    const voice = project?.voice ?? "korva:hoang_nam";
     if (voice === "none") return;
     setPreviewBusy(true);
     try {
@@ -350,7 +331,7 @@ export function Video3D() {
       const updated = await api.video3d.generateScript(cur.id);
       syncProject(updated);
       setStageTab("storyboard");
-      toast(`Generated ${updated.script.length} editorial scenes`);
+      toast(`Generated ${updated.script.length} scenes`);
     } catch (e) {
       toast((e as Error).message, { tone: "error" });
     } finally {
@@ -401,7 +382,6 @@ export function Video3D() {
           setPipelineStep("build");
           latest = await api.video3d.generateScene(latest.id);
           syncProject(latest);
-          setCodeDraft(latest.sceneCode);
           setSceneRev((n) => n + 1);
           setPlayTime(0);
           setPlaying(false);
@@ -432,25 +412,6 @@ export function Video3D() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [handleCreateVideo]);
-
-  async function handleSaveCode() {
-    if (!project || !codeDraft.trim()) return;
-    setBusy("saveCode");
-    try {
-      const updated = await api.video3d.generateScene(project.id, codeDraft);
-      syncProject(updated);
-      setCodeDraft(updated.sceneCode);
-      setSceneRev((n) => n + 1);
-      setStageTab("preview");
-      setPlayTime(0);
-      setPlaying(false);
-      toast("Saved & reloaded preview");
-    } catch (e) {
-      toast((e as Error).message, { tone: "error" });
-    } finally {
-      setBusy(null);
-    }
-  }
 
   function updateScene(idx: number, patch: Partial<Video3DScene>) {
     if (!project) return;
@@ -580,7 +541,6 @@ export function Video3D() {
               const next = projects.find((p) => p.id === e.target.value);
               if (next) {
                 setProject(next);
-                setCodeDraft(next.sceneCode);
                 setPlayTime(0);
                 setPlaying(false);
                 setStageTab(next.videoUrl ? "video" : next.sceneUrl ? "preview" : next.script.length ? "storyboard" : "video");
@@ -668,10 +628,13 @@ export function Video3D() {
                     onChange={(aspect) => project && void savePatch({ aspect })}
                   />
                 </div>
+                <span className={s.hint}>Local voice · 44.1 kHz</span>
+              </div>
+              <div className={s.quickRow}>
                 <select
                   className={cx(selectClass, s.voiceSelect)}
                   aria-label="Voiceover"
-                  value={project?.voice ?? "en-US-AndrewMultilingualNeural"}
+                  value={project?.voice ?? "korva:hoang_nam"}
                   onChange={(e) => project && void savePatch({ voice: e.target.value })}
                 >
                   {voices.map((v) => (
@@ -680,8 +643,6 @@ export function Video3D() {
                     </option>
                   ))}
                 </select>
-              </div>
-              <div className={s.voiceToolsRow}>
                 <Button
                   size="sm"
                   icon={<Volume2 size={13} />}
@@ -691,15 +652,6 @@ export function Video3D() {
                 >
                   Preview
                 </Button>
-                <button
-                  type="button"
-                  className={cx(s.voiceApiBtn, ttsConfigured && s.voiceApiBtnOn)}
-                  onClick={() => openProviderModal("tts")}
-                >
-                  <span className={cx(s.voiceApiDot, ttsConfigured && s.voiceApiDotOn)} />
-                  <KeyRound size={12} />
-                  <span>{ttsConfigured ? "Voice API · Ready" : "Voice API"}</span>
-                </button>
               </div>
               <div className={s.quickRow}>
                 <div className={s.quickBgm}>
@@ -796,7 +748,7 @@ export function Video3D() {
                       FFmpeg {caps.ffmpeg ? "Ready" : "Missing"}
                     </span>
                     <span className={cx(s.capBadge, caps.tts ? s.capOk : s.capWarn)}>
-                      TTS {caps.tts ? "Ready" : "Missing"}
+                      Local TTS {caps.tts ? "Ready" : "Missing"}
                     </span>
                   </div>
                 </div>
@@ -851,15 +803,6 @@ export function Video3D() {
                 onClick={() => setStageTab("storyboard")}
               >
                 <LayoutList size={14} aria-hidden="true" /> Storyboard{project?.script.length ? ` (${project.script.length})` : ""}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={stageTab === "code"}
-                className={cx(s.tabBtn, stageTab === "code" && s.tabActive)}
-                onClick={() => setStageTab("code")}
-              >
-                <Code2 size={14} aria-hidden="true" /> Code
               </button>
             </div>
             {project?.videoUrl && stageTab === "video" && (
@@ -965,6 +908,7 @@ export function Video3D() {
                             #{idx + 1} · {sc.start}–{sc.end}s
                           </span>
                           {sc.layout && <span className={s.layoutBadge}>{sc.layout}</span>}
+                          {sc.svg && <span className={s.svgBadge}>SVG</span>}
                           <input
                             className={s.sbTitleInput}
                             aria-label={`Scene ${idx + 1} title`}
@@ -1002,31 +946,6 @@ export function Video3D() {
                     ))}
                   </div>
                 )}
-              </div>
-            )}
-
-            {stageTab === "code" && (
-              <div className={s.codeWrap}>
-                <div className={s.codeBar}>
-                  <span>scene.js · zero-API reload</span>
-                  <Button
-                    size="sm"
-                    icon={<RefreshCw size={13} />}
-                    loading={busy === "saveCode"}
-                    disabled={!project || !codeDraft.trim()}
-                    onClick={() => void handleSaveCode()}
-                  >
-                    Save &amp; Reload
-                  </Button>
-                </div>
-                <textarea
-                  aria-label="Scene JavaScript code"
-                  className={s.codeEditor}
-                  spellCheck={false}
-                  value={codeDraft}
-                  placeholder="// Scene code will appear here…"
-                  onChange={(e) => setCodeDraft(e.target.value)}
-                />
               </div>
             )}
           </div>
