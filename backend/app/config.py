@@ -19,7 +19,6 @@ THUMBS_DIR = APP_DIR / "thumbs"
 TRASH_DIR = APP_DIR / "trash" if os.environ.get("STUDIO_APP_DIR") else RUNTIME_DIR / "trash"
 TRASH_DAYS = 30
 VIDEO3D_DIR = APP_DIR / "video3d"
-VENDOR_DIR = Path(__file__).parent / "vendor"
 
 DEFAULT_FOLDER = _path("STUDIO_DEFAULT_FOLDER", HOME / "Pictures" / "WiseAI Studio")
 ALLOWED_ROOTS = tuple(

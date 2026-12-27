@@ -134,6 +134,7 @@ HOST_HTML = """<!doctype html>
       max-height: 100%;
       display: block;
       overflow: visible;
+      shape-rendering: geometricPrecision;
     }
 
     #stage-footer {
@@ -1591,15 +1592,22 @@ function animateSceneSvg(container, t, lt) {
     const delay = Number(el.getAttribute('data-delay') || 0) || 0;
     let meta = svgAnimMeta.get(el);
     if (!meta) {
-      let cx = 300, cy = 200;
+      let cx = 300, cy = 200, bottomY = 200, pathLen = 0;
       try {
         const bb = el.getBBox();
         if (bb.width || bb.height) {
           cx = bb.x + bb.width / 2;
           cy = bb.y + bb.height / 2;
+          bottomY = bb.y + bb.height;
         }
       } catch (_e) {}
-      meta = { base: el.getAttribute('transform') || '', cx, cy };
+      if (kind === 'draw' && typeof el.getTotalLength === 'function') {
+        try {
+          pathLen = Math.max(1, el.getTotalLength());
+          el.setAttribute('stroke-dasharray', pathLen.toFixed(1));
+        } catch (_e) {}
+      }
+      meta = { base: el.getAttribute('transform') || '', cx, cy, bottomY, pathLen };
       svgAnimMeta.set(el, meta);
     }
     const base = meta.base ? meta.base + ' ' : '';
@@ -1648,6 +1656,18 @@ function animateSceneSvg(container, t, lt) {
       const dy = (1 - p) * 26;
       el.setAttribute('transform', base + 'translate(0,' + dy.toFixed(2) + ')');
       el.style.opacity = clamp(p * 1.3).toFixed(3);
+    } else if (kind === 'grow-y') {
+      const p = easeOutQuint(seg(dt + 0.06, 0.0, 0.72));
+      const sy = Math.max(0.02, p);
+      el.setAttribute(
+        'transform',
+        base + 'translate(' + meta.cx.toFixed(1) + ',' + meta.bottomY.toFixed(1) + ') scale(1,' + sy.toFixed(3) + ') translate(' + (-meta.cx).toFixed(1) + ',' + (-meta.bottomY).toFixed(1) + ')'
+      );
+      el.style.opacity = clamp(p * 1.6).toFixed(3);
+    } else if (kind === 'draw' && meta.pathLen > 0) {
+      const p = easeOutQuint(seg(dt + 0.06, 0.0, 0.78));
+      el.setAttribute('stroke-dashoffset', (meta.pathLen * (1 - p)).toFixed(1));
+      el.style.opacity = clamp(p * 2.0).toFixed(3);
     }
   }
 }

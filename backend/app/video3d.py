@@ -171,13 +171,13 @@ Return ONLY valid JSON with NO markdown commentary outside the JSON:
       "camera": "Smooth editorial push-in",
       "visual": "Concise visual note",
       "motion": "Crisp entrance",
-      "svg": "<svg viewBox='0 0 600 400' xmlns='http://www.w3.org/2000/svg'>...bespoke flat-editorial vector illustration matching the EXACT object spoken in voiceover, using linearGradients and data-anim='float|bob|steam|pour|pulse|spin|tilt|pop|slide-up|sway' on <g> groups...</svg>"
+      "svg": "<svg viewBox='0 0 600 400' xmlns='http://www.w3.org/2000/svg'>...compact bespoke flat-editorial vector illustration (<= 1800 chars) matching the EXACT object spoken in voiceover, using linearGradients and data-anim='float|bob|steam|pour|pulse|spin|tilt|pop|slide-up|sway|grow-y|draw'...</svg>"
     }
   ]
 }
 Storytelling & layout rules:
 - VOICEOVER STYLE (MC / Kể chuyện lịch sử): Write like an engaging host speaking straight to one listener. Use short rhythmic sentences, rhetorical questions, vivid metaphors, and natural breathing pauses (`...`, `,`). Hook the ear in sentence 1 ("Bạn có biết...", "Khoan đã...", "Sự thật ít ai ngờ...").
-- TOPIC-MATCHED ILLUSTRATION RULE ("Nói gì minh họa đúng cái đó"): EVERY scene MUST include a bespoke, clean `<svg viewBox="0 0 600 400">` in `"svg"` that visually depicts the EXACT product, object, or metaphor described in `voiceover` (e.g., coffee cup, espresso machine, coins, phone, book, chart, gauge — NEVER generic abstract cubes!). Keep backgrounds transparent, use soft gradients & clean shapes, and put `data-anim="float|bob|steam|pour|pulse|spin|tilt|pop|slide-up|sway"` (plus optional `data-delay="0.2"`) on `<g>` groups for smooth 30fps motion. Do NOT include `<script>`, `<foreignObject>`, or external images.
+- TOPIC-MATCHED ILLUSTRATION RULE ("Nói gì minh họa đúng cái đó"): EVERY scene MUST include a compact, clean `<svg viewBox="0 0 600 400">` (<= 1,800 chars) in `"svg"` that visually depicts the EXACT product, object, or metaphor described in `voiceover` (e.g., coffee cup, espresso machine, coins, phone, book, chart, gauge — NEVER generic abstract cubes!). Keep backgrounds transparent, use soft gradients & clean shapes, and put `data-anim="float|bob|steam|pour|pulse|spin|tilt|pop|slide-up|sway|grow-y|draw"` (plus optional `data-delay="0.2"`) on `<g>`/`<path>` elements for smooth 30fps motion. Do NOT include `<script>`, `<foreignObject>`, or external images.
 - ON-SCREEN TEXT DISCIPLINE: Keep every screen breathtakingly clean! `caption` MUST be 3-6 punchy words; the voiceover carries the explanation, NOT walls of text on screen.
 - "hook" (first 2-3s scroll-stopper): pattern interrupt / bold contrarian claim / surprising number. Provide `stat` (short mega-stat like "×37", "0 GPU" OR repo slug with "/").
 - "architecture": central core box (`stat`, e.g. 'LLM CORE') connected to 3-4 concise satellite `items` (`label` + short `detail`).
@@ -188,15 +188,6 @@ Storytelling & layout rules:
 - Match the user's language for ALL text fields.
 - Keep `eyebrow` <= 30 chars, `caption` <= 36 chars, `subtitle` <= 72 chars, `badge` <= 48 chars, item `label` <= 36 chars, item `detail` <= 68 chars.
 """
-
-EDITORIAL_SCENE_JS = """export function createScene({ THREE, scene, camera }) {
-  scene.background = new THREE.Color(0xfaf9f6);
-  camera.position.set(0, 0, 5);
-  camera.lookAt(0, 0, 0);
-  return function update() {};
-}
-"""
-STICKMAN_BG_SCENE_JS = EDITORIAL_SCENE_JS
 
 
 def list_presets() -> list[dict[str, str]]:
@@ -283,11 +274,9 @@ def normalize_scenes(raw_scenes: list[dict[str, Any]] | Any, duration: float) ->
         title = str(item.get("title") or f"Scene {idx}").strip()[:80]
         caption = str(item.get("caption") or "").strip()[:140]
         voiceover = str(item.get("voiceover") or caption or title).strip()[:420]
-        visual_prompt = str(item.get("visualPrompt") or "").strip()[:480]
         eyebrow = str(item.get("eyebrow") or "").strip()[:80]
         subtitle = str(item.get("subtitle") or "").strip()[:220]
         badge = str(item.get("badge") or "").strip()[:120]
-        image_key = str(item.get("imageKey") or "").strip()[:40]
         raw_items = item.get("items")
         scene_items: list[dict[str, Any]] = []
         if isinstance(raw_items, list):
@@ -328,16 +317,14 @@ def normalize_scenes(raw_scenes: list[dict[str, Any]] | Any, duration: float) ->
                 "stat": str(item.get("stat") or "").strip()[:48],
                 "subtitle": subtitle,
                 "badge": badge,
-                "imageKey": image_key,
                 "items": scene_items,
                 "title": title,
                 "start": float(raw_start) if isinstance(raw_start, (int, float)) else 0.0,
                 "end": float(raw_end) if isinstance(raw_end, (int, float)) else dur,
                 "camera": str(item.get("camera") or "Smooth editorial push-in").strip()[:240],
-                "visual": str(item.get("visual") or "Editorial motion layout").strip()[:480],
+                "visual": str(item.get("visual") or "3D Studio Motion layout").strip()[:480],
                 "caption": caption,
                 "voiceover": voiceover,
-                "visualPrompt": visual_prompt,
                 "svg": sanitize_scene_svg(str(item.get("svg") or "")),
                 "motion": str(item.get("motion") or "Staggered ease-out entrance").strip()[:240],
                 "words": scene_words,
@@ -357,21 +344,6 @@ def normalize_scenes(raw_scenes: list[dict[str, Any]] | Any, duration: float) ->
         scene["end"] = end
         cursor = end
     return cleaned
-
-
-def extract_scene_code(raw: str) -> str:
-    text = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-    fence = "```"
-    if fence in text:
-        candidates = re.findall(r"```(?:javascript|js|mjs)?\s*\n(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
-        match = next((item.strip() for item in candidates if "createScene" in item), None)
-        if match:
-            text = match
-    if not re.search(r"export\s+function\s+createScene\s*\(", text):
-        raise ValueError("LLM response must contain `export function createScene(...)`.")
-    if re.search(r"^\s*import\s+", text, flags=re.MULTILINE):
-        raise ValueError("Generated scene.js must not contain import statements.")
-    return text.strip()
 
 
 def _format_asset_context(image_paths: list[Path]) -> str:
@@ -422,32 +394,14 @@ async def generate_script(
         f"{_format_asset_context(image_paths)}\n\n"
         "Return ONLY the JSON storyboard."
     )
-    raw = await provider_client.enhance(prompt, image_paths[:4], EXPLAINER_SCRIPT_PROMPT, max_tokens=4000)
+    raw = await provider_client.enhance(prompt, image_paths[:4], EXPLAINER_SCRIPT_PROMPT, max_tokens=12000 if is_deep else 9000)
     parsed = _parse_json_object(raw)
     return normalize_scenes(parsed.get("scenes"), duration)
-
-
-async def generate_scene_code(
-    *,
-    idea: str,
-    style: str,
-    scenes: list[dict[str, Any]],
-    width: int,
-    height: int,
-    fps: int,
-    frames: int,
-    image_paths: list[Path],
-    repair_error: str | None = None,
-    previous_code: str | None = None,
-) -> str:
-    del idea, style, scenes, width, height, fps, frames, image_paths, repair_error, previous_code
-    return EDITORIAL_SCENE_JS
 
 
 def write_scene_workspace(
     directory: Path,
     *,
-    code: str,
     settings: dict[str, Any],
     scenes: list[dict[str, Any]],
     asset_paths: list[Path],
@@ -488,7 +442,6 @@ def write_scene_workspace(
         .replace("__ASSETS__", json.dumps(manifest))
     )
     (case_dir / "host.js").write_text(host_js, encoding="utf-8")
-    (case_dir / "scene.js").write_text(code, encoding="utf-8")
     return directory
 
 
@@ -637,7 +590,6 @@ def render_scene(
     indices = sorted({round((count - 1) * frac) for frac in (0.0, 0.25, 0.5, 0.75, 1.0)})
     token = secrets.token_urlsafe(24)
     allowed_suffixes = {".html", ".js", ".mjs", ".css", ".json", ".png", ".jpg", ".jpeg", ".webp"}
-    vendor_file = (config.VENDOR_DIR / "three.module.js").resolve()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -645,14 +597,11 @@ def render_scene(
             if self.headers.get("X-Render-Token") != token:
                 self.send_error(403)
                 return
-            if name == "vendor/three.module.js":
-                path = vendor_file
-            else:
-                path = (scene_dir / name).resolve()
-                allowed_dir = any(path.is_relative_to(scene_dir / sub) for sub in ("case", "assets"))
-                if not allowed_dir or path.suffix.lower() not in allowed_suffixes:
-                    self.send_error(403)
-                    return
+            path = (scene_dir / name).resolve()
+            allowed_dir = any(path.is_relative_to(scene_dir / sub) for sub in ("case", "assets"))
+            if not allowed_dir or path.suffix.lower() not in allowed_suffixes:
+                self.send_error(403)
+                return
             if not path.is_file():
                 self.send_error(404)
                 return
@@ -838,12 +787,11 @@ async def build_and_validate_scene(
     aspect: str,
     duration: float,
     fps: int,
-    hud: bool = True,
+    hud: bool = False,
     asset_paths: list[Path],
-    max_repairs: int = 2,
-    code_override: str | None = None,
 ) -> dict[str, Any]:
     """Write the pure-code 3D Studio Motion workspace and validate headless rendering."""
+    del idea
     w, h = video_dimensions(aspect)
     norm_style = normalize_style(style)
     clamped_fps = max(12, min(60, int(fps)))
@@ -857,40 +805,14 @@ async def build_and_validate_scene(
         "style": norm_style,
     }
     ws = workspace_dir(project_id)
+    write_scene_workspace(ws, settings=settings, scenes=scenes, asset_paths=asset_paths)
 
-    code = code_override
-    last_error: str | None = None
-    attempts = 0
-    while True:
-        if code is None:
-            code = await generate_scene_code(
-                idea=idea,
-                style=norm_style,
-                scenes=scenes,
-                width=w,
-                height=h,
-                fps=clamped_fps,
-                frames=frames,
-                image_paths=asset_paths,
-                repair_error=last_error,
-                previous_code=None
-                if not last_error
-                else (ws / "case/scene.js").read_text(encoding="utf-8")
-                if (ws / "case/scene.js").is_file()
-                else None,
-            )
-        write_scene_workspace(ws, code=code, settings=settings, scenes=scenes, asset_paths=asset_paths)
+    if not is_playwright_available():
+        return {"validated": False, "warning": "Playwright unavailable; saved scene without headless validation."}
 
-        if not is_playwright_available():
-            return {"code": code, "validated": False, "warning": "Playwright unavailable; saved scene without headless validation."}
-
-        try:
-            res = await asyncio.to_thread(render_scene, ws, "preview", hud=hud)
-            return {"code": code, **res}
-        except Exception as err:
-            last_error = str(err)[:800]
-            log.warning("Video scene validation failed for %s (attempt %d): %s", project_id, attempts + 1, last_error)
-            if code_override is not None or attempts >= max_repairs:
-                raise RuntimeError(f"Video scene validation failed: {last_error}") from err
-            attempts += 1
-            code = None
+    try:
+        return await asyncio.to_thread(render_scene, ws, "preview", hud=hud)
+    except Exception as err:
+        msg = str(err)[:800]
+        log.warning("Video scene validation failed for %s: %s", project_id, msg)
+        raise RuntimeError(f"Video scene validation failed: {msg}") from err
