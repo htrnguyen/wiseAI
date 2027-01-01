@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import type { Edge } from "@xyflow/react";
 import { Brush, Clapperboard, Copy, GripVertical, Image as ImageIcon, ImagePlus, MessageSquareText, Package, Scissors, Sparkles, Trash2, UserRound, X } from "lucide-react";
-import type { Asset, GenerateSettings, NodeState, RemoveBackgroundNodeData, Video3DAspect, Video3DBgm } from "../lib/api";
+import type { Asset, GenerateSettings, NodeState, RemoveBackgroundNodeData, Video3DAspect, Video3DBgm, Video3DStyle } from "../lib/api";
 import { isMac, shortcut } from "../lib/keys";
 import { ImproveButton, PromptBox } from "../components/composer/PromptBox";
 import { OptionsBar } from "../components/composer/OptionsBar";
@@ -149,15 +149,28 @@ function Video3DSettingsPanel({ node, onChange, workflowFolder }: Props & { node
         />
       </div>
       <div className={s.section}>
+        <Segmented<Video3DStyle>
+          label="Chế độ video"
+          value={data.style === "photo_motion" ? "photo_motion" : "editorial"}
+          onChange={(style) => onChange(node.id, { style })}
+          options={[
+            { value: "photo_motion", label: "Ảnh → Motion" },
+            { value: "editorial", label: "3D Explainer" },
+          ]}
+        />
+      </div>
+      <div className={s.section}>
         <Segmented<Video3DAspect>
           label="Aspect"
           value={data.aspect ?? "9:16"}
           onChange={(aspect) => onChange(node.id, { aspect })}
           options={[
             { value: "9:16", label: "9:16" },
-            { value: "1:1", label: "1:1" },
-            { value: "16:9", label: "16:9" },
+            { value: "3:4", label: "3:4" },
             { value: "4:5", label: "4:5" },
+            { value: "1:1", label: "1:1" },
+            { value: "4:3", label: "4:3" },
+            { value: "16:9", label: "16:9" },
           ]}
         />
       </div>

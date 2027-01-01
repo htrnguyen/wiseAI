@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { api, type RunSummary, type WorkflowSummary } from "../lib/api";
 import { useRunList } from "../lib/events";
-import { plural, timeAgo } from "../lib/format";
+import { timeAgo } from "../lib/format";
 import { inTextField, isMac, shortcut } from "../lib/keys";
 import { Button, Empty, IconButton, Menu, Modal, Popover, ProgressRing, Spinner, cx, inputClass, textareaClass, toast, usePopover } from "../components/ui";
 import { copyWorkflow, exportWorkflowFile, isWorkflowExport, jsonFileIn, readWorkflowFile } from "../flow/transfer";
@@ -30,19 +30,19 @@ type Starter = "social_set" | "video_3d" | "blank" | "combine" | "cutout";
 const STARTERS: { key: Starter; title: string; text: string; icon: typeof Plus }[] = [
   {
     key: "social_set",
-    title: "Social Campaign (KOL + Product)",
-    text: "KOL (1–3) + Product (1–5) → Prompt preserves your blueprint → 16:9 banner & 1:1 shots.",
+    title: "Chiến dịch Social (KOL + Sản phẩm)",
+    text: "KOL (1–3) + Sản phẩm (1–5) → Prompt giữ cấu trúc → Banner 16:9 & bộ ảnh vuông 1:1.",
     icon: LayoutGrid,
   },
   {
     key: "video_3d",
-    title: "3D Video Promo Reel",
-    text: "KOL + Product → Prompt → Generate shots → 3D Studio Motion + FFmpeg MP4.",
+    title: "Video Promo 3D",
+    text: "KOL + Sản phẩm → Prompt → Tạo ảnh phân cảnh → 3D Studio Motion + xuất MP4.",
     icon: Clapperboard,
   },
-  { key: "combine", title: "Combine two images", text: "Two images and a prompt make a new image.", icon: Layers },
-  { key: "cutout", title: "Cut out and place", text: "Cut a subject out, then place it in a new scene.", icon: Scissors },
-  { key: "blank", title: "Blank", text: "Start from an empty canvas.", icon: Plus },
+  { key: "combine", title: "Ghép 2 ảnh", text: "Kết hợp 2 ảnh đầu vào và mô tả thành ảnh mới.", icon: Layers },
+  { key: "cutout", title: "Tách nền & đặt cảnh", text: "Tách chủ thể ra khỏi nền rồi đặt vào bối cảnh mới.", icon: Scissors },
+  { key: "blank", title: "Trống", text: "Bắt đầu từ canvas trắng.", icon: Plus },
 ];
 
 export function Workflows() {
@@ -230,14 +230,14 @@ export function Workflows() {
     <div className={cx(s.page, fileOver && s.fileOver)} {...pageDrop}>
       <div className={s.header}>
         <div className={s.titles}>
-          <h1 className={s.title}>Workflows</h1>
-          <p className={s.subtitle}>Chain image steps into a flow — run it, and it keeps going in the background.</p>
+          <h1 className={s.title}>Quy trình</h1>
+          <p className={s.subtitle}>Nối các bước tạo ảnh thành luồng tự động — chạy nền không gián đoạn.</p>
         </div>
         <Button icon={<FileInput size={16} />} onClick={() => setImportOpen(true)}>
-          Import
+          Nhập
         </Button>
         <Button variant="primary" icon={<Plus size={16} />} onClick={() => setStartersOpen(true)}>
-          New workflow
+          Quy trình mới
         </Button>
       </div>
 
@@ -280,12 +280,12 @@ export function Workflows() {
             ))}
           </div>
           <p className={s.hint}>
-            Tip: copy a workflow from its menu, then press {shortcut("V")} on this page to paste a copy — or drop a .studio.json file here to import it.
+            Mẹo: sao chép quy trình từ menu ⋯ rồi nhấn {shortcut("V")} tại trang này để dán — hoặc kéo thả tệp .studio.json để nhập.
           </p>
         </>
       )}
 
-      <Modal open={startersOpen} onClose={() => setStartersOpen(false)} title="New workflow">
+      <Modal open={startersOpen} onClose={() => setStartersOpen(false)} title="Tạo quy trình mới">
         <div className={s.starters}>
           {STARTERS.map(({ key, title, text, icon: Icon }) => (
             <button key={key} type="button" className={s.starter} onClick={() => createFrom(key)}>
@@ -359,8 +359,8 @@ function WorkflowCard({ wf, active, onOpen, onRun, onDuplicate, onCopy, onExport
       <div className={s.body}>
         <div className={s.name}>{wf.name}</div>
         <div className={s.meta}>
-          {plural(wf.nodeCount, "node")} · edited {timeAgo(wf.updatedAt)}
-          {!active && last?.status === "failed" && <span className={s.lastFailed}> · last run failed</span>}
+          {wf.nodeCount} node · sửa {timeAgo(wf.updatedAt)}
+          {!active && last?.status === "failed" && <span className={s.lastFailed}> · lần chạy cuối lỗi</span>}
         </div>
       </div>
       <IconButton
@@ -380,13 +380,13 @@ function WorkflowCard({ wf, active, onOpen, onRun, onDuplicate, onCopy, onExport
           <Menu
             onDone={menu.close}
             items={[
-              { label: "Open", icon: <Pencil size={16} />, onSelect: onOpen },
-              { label: "Run", icon: <Play size={16} />, onSelect: onRun },
-              { label: "Duplicate", icon: <CopyPlus size={16} />, onSelect: onDuplicate, separatorBefore: true },
-              { label: "Copy", icon: <Copy size={16} />, onSelect: onCopy },
-              { label: "Export file…", icon: <FileDown size={16} />, onSelect: onExport },
-              { label: "Rename", icon: <Pencil size={16} />, onSelect: onRename },
-              { label: "Delete", icon: <Trash2 size={16} />, onSelect: onDelete, danger: true, separatorBefore: true },
+              { label: "Mở", icon: <Pencil size={16} />, onSelect: onOpen },
+              { label: "Chạy ngay", icon: <Play size={16} />, onSelect: onRun },
+              { label: "Nhân bản", icon: <CopyPlus size={16} />, onSelect: onDuplicate, separatorBefore: true },
+              { label: "Sao chép", icon: <Copy size={16} />, onSelect: onCopy },
+              { label: "Xuất tệp…", icon: <FileDown size={16} />, onSelect: onExport },
+              { label: "Đổi tên", icon: <Pencil size={16} />, onSelect: onRename },
+              { label: "Xóa", icon: <Trash2 size={16} />, onSelect: onDelete, danger: true, separatorBefore: true },
             ]}
           />
         </div>

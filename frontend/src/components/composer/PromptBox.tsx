@@ -10,13 +10,14 @@ interface PromptBoxProps {
   onChange: (v: string) => void;
   placeholder: string;
   onSubmit?: () => void;
+  submitOnEnter?: boolean;
   readOnly?: boolean;
   autoFocus?: boolean;
   minHeight?: number;
 }
 
-/** Auto-growing prompt field. ⌘↵ / Ctrl+↵ submits. */
-export function PromptBox({ value, onChange, placeholder, onSubmit, readOnly, autoFocus, minHeight }: PromptBoxProps) {
+/** Auto-growing prompt field. ⌘↵ / Ctrl+↵ submits (or Enter when submitOnEnter is true). */
+export function PromptBox({ value, onChange, placeholder, onSubmit, submitOnEnter = false, readOnly, autoFocus, minHeight }: PromptBoxProps) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -37,7 +38,8 @@ export function PromptBox({ value, onChange, placeholder, onSubmit, readOnly, au
       aria-label="Prompt"
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && isMod(e)) {
+        if (e.key !== "Enter" || e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (isMod(e) || (submitOnEnter && !e.shiftKey)) {
           e.preventDefault();
           onSubmit?.();
         }

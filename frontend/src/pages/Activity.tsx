@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Activity as ActivityIcon, Sparkles, Square, Trash2, Workflow, X } from "lucide-react";
 import { api, type RunSummary } from "../lib/api";
 import { useLive, usePreview } from "../lib/events";
-import { duration, plural, timeAgo } from "../lib/format";
+import { duration, timeAgo } from "../lib/format";
 import { stepLabel } from "../components/media/ImageCard";
 import { isActive, primeRun, runAgain as startAgain, runAgainLabel } from "../components/media/RunResults";
 import { Button, Empty, IconButton, cx, toast } from "../components/ui";
@@ -15,20 +15,20 @@ const errorToast = (e: unknown) => toast((e as Error).message, { tone: "error" }
 function statusLine(run: RunSummary): { text: string; tone: "running" | "failed" | "done" | "normal" } {
   switch (run.status) {
     case "queued":
-      return { text: "In queue", tone: "running" };
+      return { text: "Đang xếp hàng", tone: "running" };
     case "running": {
-      if (!run.current) return { text: `${plural(run.done, "image")} done · preparing next step…`, tone: "running" };
-      if (run.current.nodeType === "promptPlan") return { text: "Planning prompts…", tone: "running" };
+      if (!run.current) return { text: `Đã xong ${run.done} ảnh · đang chuẩn bị bước kế…`, tone: "running" };
+      if (run.current.nodeType === "promptPlan") return { text: "Đang lập kế hoạch prompt…", tone: "running" };
       const step = stepLabel(run.current.step, run.current.steps);
-      if (run.total > 1) return { text: `Generating image ${Math.min(run.done + 1, run.total)} of ${run.total} · ${step}`, tone: "running" };
-      return { text: `Generating · ${step}`, tone: "running" };
+      if (run.total > 1) return { text: `Đang tạo ảnh ${Math.min(run.done + 1, run.total)}/${run.total} · ${step}`, tone: "running" };
+      return { text: `Đang tạo · ${step}`, tone: "running" };
     }
     case "done":
-      return { text: `Done · ${plural(run.done || run.outputs.length, "image")}`, tone: "done" };
+      return { text: `Hoàn thành · ${run.done || run.outputs.length} ảnh`, tone: "done" };
     case "failed":
-      return { text: `Failed${run.error ? ` — ${run.error}` : ""}`, tone: "failed" };
+      return { text: `Thất bại${run.error ? ` — ${run.error}` : ""}`, tone: "failed" };
     default:
-      return { text: run.done ? `Canceled · ${plural(run.done, "image")} made` : "Canceled", tone: "normal" };
+      return { text: run.done ? `Đã hủy · xong ${run.done} ảnh` : "Đã hủy", tone: "normal" };
   }
 }
 
@@ -65,7 +65,7 @@ export function Activity() {
         }
         return { runs };
       });
-      toast(`Cleared ${plural(deleted, "finished run")}`);
+      toast(`Đã xóa ${deleted} lượt đã xong`);
     } catch (e) {
       errorToast(e);
     }
@@ -74,24 +74,24 @@ export function Activity() {
   return (
     <div className={s.page}>
       <div className={s.column}>
-        <h1 className={s.title}>Activity</h1>
+        <h1 className={s.title}>Hoạt động</h1>
         {!running.length && !recent.length ? (
           <Empty
             icon={<ActivityIcon size={24} />}
-            title="Nothing has run yet"
-            text="Everything you generate appears here with live progress, even when it runs in the background."
+            title="Chưa có lượt chạy nào"
+            text="Mọi lượt tạo ảnh và quy trình đều hiển thị tiến độ trực tiếp tại đây, kể cả khi chạy nền."
             action={
               <Button variant="primary" icon={<Sparkles size={16} />} onClick={() => navigate("/")}>
-                Create an image
+                Tạo ảnh ngay
               </Button>
             }
           />
         ) : (
           <>
             {running.length > 0 && (
-              <section className={s.section} aria-label="Running">
+              <section className={s.section} aria-label="Đang chạy">
                 <h2 className={s.sectionTitle}>
-                  Running <span className={s.count}>{running.length}</span>
+                  Đang chạy <span className={s.count}>{running.length}</span>
                 </h2>
                 <div className={s.list}>
                   {running.map((r) => (
@@ -101,11 +101,11 @@ export function Activity() {
               </section>
             )}
             {recent.length > 0 && (
-              <section className={s.section} aria-label="Recent">
+              <section className={s.section} aria-label="Gần đây">
                 <div className={s.sectionHead}>
-                  <h2 className={s.sectionTitle}>Recent</h2>
+                  <h2 className={s.sectionTitle}>Gần đây</h2>
                   <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} onClick={() => void clearFinished()}>
-                    Clear finished
+                    Xóa đã xong
                   </Button>
                 </div>
                 <div className={s.list}>
@@ -137,7 +137,7 @@ function RunRow({ run }: { run: RunSummary }) {
   async function cancel() {
     try {
       await api.cancelRun(run.id);
-      toast("Canceled");
+      toast("Đã hủy");
     } catch (e) {
       errorToast(e);
     }
@@ -148,8 +148,8 @@ function RunRow({ run }: { run: RunSummary }) {
     try {
       const runId = await startAgain(run);
       await primeRun(runId);
-      toast(run.status === "done" ? "Running again" : "Retrying", {
-        action: { label: "Open", onClick: () => navigate(`/runs/${runId}`) },
+      toast(run.status === "done" ? "Đang chạy lại" : "Đang thử lại", {
+        action: { label: "Mở", onClick: () => navigate(`/runs/${runId}`) },
       });
     } catch (e) {
       errorToast(e);
@@ -167,9 +167,9 @@ function RunRow({ run }: { run: RunSummary }) {
 
   const time = active
     ? run.startedAt
-      ? `Started ${timeAgo(run.startedAt)}`
-      : `Added ${timeAgo(run.createdAt)}`
-    : `${timeAgo(run.finishedAt ?? run.createdAt)}${run.finishedAt && run.startedAt ? ` · took ${duration(run.finishedAt - run.startedAt)}` : ""}`;
+      ? `Bắt đầu ${timeAgo(run.startedAt)}`
+      : `Thêm ${timeAgo(run.createdAt)}`
+    : `${timeAgo(run.finishedAt ?? run.createdAt)}${run.finishedAt && run.startedAt ? ` · mất ${duration(run.finishedAt - run.startedAt)}` : ""}`;
 
   return (
     <div

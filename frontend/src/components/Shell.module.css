@@ -1,34 +1,50 @@
 .shell {
   display: grid;
-  grid-template-columns: 84px 1fr;
-  height: 100%;
+  grid-template-columns: 64px minmax(0, 1fr);
+  height: 100svh;
+  height: 100dvh;
+  overflow-x: clip;
 }
 
 .rail {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: var(--space-4) 0;
+  gap: 4px;
+  padding: 12px 0;
   border-right: 1px solid var(--border);
   background: var(--surface);
+  z-index: 20;
+}
+
+.navLinks {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.railFooter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
 }
 
 .logo {
   display: block;
-  width: 42px;
-  height: 42px;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  margin-bottom: var(--space-4);
-  border-radius: 12px;
+  margin-bottom: 12px;
+  border-radius: 9px;
   overflow: hidden;
-  box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 30%, transparent);
-  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  border: 1px solid var(--border-strong);
+  transition: opacity var(--kn-dur-fast) var(--ease);
 }
 
 .logo:hover {
-  transform: scale(1.04);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 38%, transparent);
+  opacity: 0.86;
 }
 
 .logo img {
@@ -43,15 +59,21 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  width: 68px;
-  padding: 10px 0 8px;
-  border-radius: var(--radius);
+  gap: 3px;
+  width: 54px;
+  padding: 7px 2px;
+  border-radius: var(--kn-radius-control);
   color: var(--text-3);
-  font-size: 11px;
-  font-weight: 580;
+  font-size: 10px;
+  font-weight: 560;
+  line-height: 1.15;
+  text-align: center;
   text-decoration: none;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
+  transition: background var(--kn-dur-fast) var(--ease), color var(--kn-dur-fast) var(--ease);
+}
+
+.itemLabel {
+  white-space: nowrap;
 }
 
 .item:hover {
@@ -60,8 +82,9 @@
 }
 
 .item.active {
-  background: var(--accent-soft);
-  color: var(--accent-soft-text);
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .badge {
@@ -90,16 +113,16 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  width: 68px;
-  padding: 9px 0 8px;
+  gap: 4px;
+  width: 54px;
+  padding: 7px 0;
   border: none;
-  border-radius: var(--radius);
+  border-radius: var(--kn-radius-control);
   background: transparent;
   color: var(--text-3);
-  font-size: 11px;
-  font-weight: 580;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  font-size: 10px;
+  font-weight: 560;
+  transition: background var(--kn-dur-fast) var(--ease), color var(--kn-dur-fast) var(--ease);
 }
 
 .engineButton:hover {
@@ -140,6 +163,67 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
+  overflow-x: clip;
+}
+
+@media (max-width: 760px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .rail {
+    grid-row: 2;
+    flex-direction: row;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    border-right: none;
+    border-top: 1px solid var(--border);
+  }
+
+  .logo,
+  .spacer {
+    display: none;
+  }
+
+  .navLinks {
+    flex-direction: row;
+    flex: 1;
+    justify-content: space-around;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .item {
+    width: auto;
+    min-width: 48px;
+    flex: 1;
+    padding: 6px 4px;
+    font-size: 10.5px;
+  }
+
+  .railFooter {
+    flex-direction: row;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .engineButton {
+    width: auto;
+    min-width: 40px;
+    padding: 6px;
+  }
+}
+
+.routeLoading {
+  display: flex;
+  min-height: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--text-2);
+  font-size: var(--text-sm);
 }
 
 .themeItem {

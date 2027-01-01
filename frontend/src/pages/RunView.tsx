@@ -16,11 +16,11 @@ import { CreateRunView } from "./CreateRun";
 import s from "../flow/flow.module.css";
 
 const STATUS_LABEL: Record<RunStatus, string> = {
-  queued: "In queue",
-  running: "Running",
-  done: "Done",
-  failed: "Failed",
-  canceled: "Canceled",
+  queued: "Đang xếp hàng",
+  running: "Đang chạy",
+  done: "Hoàn thành",
+  failed: "Thất bại",
+  canceled: "Đã hủy",
 };
 
 export function RunView() {
@@ -202,17 +202,17 @@ function WorkflowRun({ run }: { run: RunDetail }) {
         </div>
         {totalPlanned > 0 && (
           <Button icon={<MessageSquareText size={15} />} onClick={() => setPromptsOpen(true)}>
-            View prompts
+            Xem prompt
           </Button>
         )}
         {run.workflowId && (
           <Button icon={<Pencil size={15} />} onClick={() => navigate(`/workflows/${run.workflowId}`)}>
-            Open workflow
+            Mở quy trình
           </Button>
         )}
         {active ? (
           <Button icon={<Square size={14} fill="currentColor" />} onClick={cancel} loading={busy}>
-            Cancel
+            Hủy
           </Button>
         ) : (
           <Button variant="primary" icon={<again.Icon size={15} />} onClick={runAgain} loading={busy} title={again.title}>

@@ -105,16 +105,6 @@ export function OptionsBar({ value, onChange, hasImages }: Props) {
         </div>
       </Popover>
 
-      <Chip
-        selected={value.transparent}
-        onClick={() => set({ transparent: !value.transparent })}
-        title="Transparent background (PNG with alpha)"
-        icon={<span className={s.transparentIcon} />}
-        aria-pressed={value.transparent}
-      >
-        Transparent
-      </Chip>
-
       <IconButton
         ref={more.anchor}
         label="More settings"

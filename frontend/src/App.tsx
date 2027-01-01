@@ -1,7 +1,8 @@
 import { Suspense, lazy, useEffect } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
-import { Toaster } from "./components/ui";
+import { Spinner, Toaster } from "./components/ui";
+import s from "./components/Shell.module.css";
 import { startEvents } from "./lib/events";
 import { Activity } from "./pages/Activity";
 import { Create } from "./pages/Create";
@@ -18,7 +19,14 @@ export function App() {
   return (
     <BrowserRouter>
       <Shell>
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className={s.routeLoading} role="status" aria-live="polite">
+              <Spinner size={22} />
+              <span>Loading workspace…</span>
+            </div>
+          }
+        >
           <Routes>
             <Route path="/" element={<Create />} />
             <Route path="/workflows" element={<Workflows />} />

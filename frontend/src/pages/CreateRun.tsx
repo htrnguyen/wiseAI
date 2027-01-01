@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Copy, Download, ImagePlus, Pencil, Square, Trash2 } from "lucide-react";
+import { ArrowLeft, Clapperboard, Copy, Download, ImagePlus, Pencil, Square, Trash2 } from "lucide-react";
 import { api, type OutputImage, type RunDetail } from "../lib/api";
 import { duration, shortPath, timeAgo } from "../lib/format";
-import { sendToCreate } from "../lib/handoff";
+import { sendToCreate, sendToVideo } from "../lib/handoff";
 import { CardAction } from "../components/media/ImageCard";
 import { Lightbox, type LightboxItem } from "../components/media/Lightbox";
 import {
@@ -87,10 +87,22 @@ export function CreateRunView({ run }: { run: RunDetail }) {
     }
   }
 
+  async function sendOutputToVideo(o: OutputImage) {
+    try {
+      sendToVideo([await outputAsset(o)], g?.prompt ?? null);
+      navigate("/video3d");
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+
   const cardActions = (o: OutputImage) => (
     <>
       <CardAction label="Use as input" onClick={() => sendOutputToCreate(o)}>
         <ImagePlus size={15} />
+      </CardAction>
+      <CardAction label="Tạo video" onClick={() => sendOutputToVideo(o)}>
+        <Clapperboard size={15} />
       </CardAction>
       <CardAction label="Download" onClick={() => downloadFile(o.url, o.name)}>
         <Download size={15} />
@@ -133,7 +145,7 @@ export function CreateRunView({ run }: { run: RunDetail }) {
         <div className={s.actions}>
           {active ? (
             <Button icon={<Square size={15} />} onClick={cancel}>
-              Cancel
+              Hủy
             </Button>
           ) : (
             <Button icon={<again.Icon size={16} />} onClick={runAgain} title={again.title}>
@@ -141,7 +153,7 @@ export function CreateRunView({ run }: { run: RunDetail }) {
             </Button>
           )}
           <Button icon={<Pencil size={16} />} onClick={editInCreate}>
-            Edit in Create
+            Mở trong Tạo ảnh
           </Button>
         </div>
       </div>
@@ -195,7 +207,7 @@ export function CreateRunView({ run }: { run: RunDetail }) {
             </section>
           )}
           <section className={s.section}>
-            <h2 className={s.sectionTitle}>Details</h2>
+            <h2 className={s.sectionTitle}>Chi tiết</h2>
             <dl className={s.facts}>
               {facts.map(([k, v]) => (
                 <span key={k} style={{ display: "contents" }}>
@@ -207,7 +219,7 @@ export function CreateRunView({ run }: { run: RunDetail }) {
           </section>
           {run.folder && (
             <section className={s.section}>
-              <h2 className={s.sectionTitle}>Saved in</h2>
+              <h2 className={s.sectionTitle}>Lưu tại</h2>
               <p className={s.path}>{shortPath(run.folder)}</p>
             </section>
           )}
@@ -226,6 +238,9 @@ export function CreateRunView({ run }: { run: RunDetail }) {
             <>
               <Button icon={<ImagePlus size={16} />} onClick={() => sendOutputToCreate(output)}>
                 Use as input
+              </Button>
+              <Button icon={<Clapperboard size={16} />} onClick={() => sendOutputToVideo(output)}>
+                Tạo video
               </Button>
               <Button
                 icon={<Trash2 size={16} />}

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Check,
+  CheckSquare,
+  Clapperboard,
   Copy,
   Folder as FolderIcon,
   FolderPlus,
@@ -11,6 +13,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  Search,
   Sparkles,
   Star,
   Trash2,
@@ -18,9 +21,9 @@ import {
 } from "lucide-react";
 import { api, type Folder, type FolderImage } from "../lib/api";
 import { useFolderVersion } from "../lib/events";
-import { basename, plural, shortPath } from "../lib/format";
+import { basename, shortPath } from "../lib/format";
 import { rememberFolder, useFolders } from "../lib/folders";
-import { sendToCreate } from "../lib/handoff";
+import { sendToCreate, sendToVideo } from "../lib/handoff";
 import { FolderBrowser } from "../components/folders/FolderBrowser";
 import { Lightbox, type LightboxItem } from "../components/media/Lightbox";
 import { deleteImage } from "../components/media/RunResults";
@@ -64,6 +67,9 @@ export function Library() {
   const [renaming, setRenaming] = useState<Folder | null>(null);
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [search, setSearch] = useState("");
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   // Read by the loader below without making it reload.
   const loadedCount = useRef(0);
   loadedCount.current = items.length;
@@ -150,7 +156,7 @@ export function Library() {
       await api.forgetFolder(f.id);
       await refresh();
       if (f.path === path) setParams({});
-      toast("Removed from the list — the folder and its images stay on your Mac");
+      toast("Đã bỏ khỏi danh sách — thư mục và ảnh vẫn giữ nguyên trên máy");
     } catch (e) {
       errorToast(e);
     }
@@ -160,16 +166,51 @@ export function Library() {
     try {
       await api.saveSettings({ defaultFolder: p });
       await rememberFolder(p);
-      toast("New images will be saved here");
+      toast("Ảnh mới sẽ được lưu vào đây");
     } catch (e) {
       errorToast(e);
     }
+  }
+
+  async function sendSelectedToVideo() {
+    if (!selectedPaths.length) return;
+    try {
+      const assets = await Promise.all(selectedPaths.slice(0, 8).map((p) => api.assetFromPath(p)));
+      sendToVideo(assets);
+      navigate("/video3d");
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+
+  async function sendSelectedToCreate() {
+    if (!selectedPaths.length) return;
+    try {
+      const assets = await Promise.all(selectedPaths.slice(0, 10).map((p) => api.assetFromPath(p)));
+      sendToCreate(assets);
+      navigate("/");
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+
+  function toggleSelectPath(p: string) {
+    setSelectedPaths((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]));
   }
 
   async function sendImageToCreate(image: FolderImage) {
     try {
       sendToCreate([await api.assetFromPath(image.path)]);
       navigate("/");
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+
+  async function sendImageToVideo(image: FolderImage) {
+    try {
+      sendToVideo([await api.assetFromPath(image.path)]);
+      navigate("/video3d");
     } catch (e) {
       errorToast(e);
     }
@@ -197,14 +238,19 @@ export function Library() {
   }
 
   const showingItems = itemsPath === path;
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((img) => img.name.toLowerCase().includes(q));
+  }, [items, search]);
 
   return (
     <div className={s.page}>
-      <aside className={s.sidebar} aria-label="Folders">
-        <h1 className={s.title}>Library</h1>
+      <aside className={s.sidebar} aria-label="Thư mục">
+        <h1 className={s.title}>Thư viện</h1>
         <div className={s.sideLabel}>
-          Folders
-          <IconButton small label="Add a folder" onClick={() => setBrowsing(true)}>
+          Thư mục
+          <IconButton small label="Thêm thư mục" onClick={() => setBrowsing(true)}>
             <Plus size={16} />
           </IconButton>
         </div>
@@ -215,7 +261,10 @@ export function Library() {
               folder={f}
               selected={f.path === path}
               isDefault={f.path === defaultFolder}
-              onSelect={() => select(f.path)}
+              onSelect={() => {
+                setSelectedPaths([]);
+                select(f.path);
+              }}
               onPin={() => togglePin(f)}
               onRename={() => setRenaming(f)}
               onForget={() => forget(f)}
@@ -223,7 +272,7 @@ export function Library() {
           ))}
         </div>
         <Button size="sm" variant="ghost" className={s.addFolder} icon={<FolderPlus size={16} />} onClick={() => setBrowsing(true)}>
-          Add folder…
+          Thêm thư mục…
         </Button>
       </aside>
 
@@ -232,11 +281,11 @@ export function Library() {
           loaded ? (
             <Empty
               icon={<FolderIcon size={24} />}
-              title="No folders yet"
-              text="Add a folder from your Mac to browse its images, or create an image — it is saved to your default folder."
+              title="Chưa có thư mục nào"
+              text="Thêm thư mục trên máy để duyệt ảnh, hoặc tạo ảnh mới — ảnh sẽ tự động lưu vào thư mục mặc định."
               action={
                 <Button variant="primary" icon={<FolderPlus size={16} />} onClick={() => setBrowsing(true)}>
-                  Add folder
+                  Thêm thư mục
                 </Button>
               }
             />
@@ -254,42 +303,80 @@ export function Library() {
                   {shortPath(path)}
                   <IconButton
                     small
-                    label="Copy the folder path"
-                    onClick={() => navigator.clipboard.writeText(path).then(() => toast("Path copied"))}
+                    label="Sao chép đường dẫn"
+                    onClick={() => navigator.clipboard.writeText(path).then(() => toast("Đã sao chép đường dẫn"))}
                   >
                     <Copy size={13} />
                   </IconButton>
                 </div>
               </div>
               <div className={s.headActions}>
-                {showingItems && total > 0 && <span className={s.summary}>{plural(total, "image")}</span>}
+                {showingItems && total > 0 && <span className={s.summary}>{total} ảnh</span>}
                 {!folder && (
                   <Button size="sm" icon={<Plus size={15} />} onClick={() => addFolder(path)}>
-                    Add to folders
+                    Lưu vào danh sách
                   </Button>
                 )}
                 {path === defaultFolder ? (
                   <span className={s.badge}>
-                    <Check size={15} /> New images are saved here
+                    <Check size={15} /> Đang lưu ảnh mới tại đây
                   </span>
                 ) : (
                   folder?.exists !== false && (
                     <Button size="sm" onClick={() => makeDefault(path)}>
-                      Save new images here
+                      Lưu ảnh mới vào đây
                     </Button>
                   )
                 )}
               </div>
             </header>
 
+            {showingItems && items.length > 0 && (
+              <div className={s.filterRow}>
+                <div className={s.searchWrap}>
+                  <Search size={14} className={s.searchIcon} aria-hidden="true" />
+                  <input
+                    className={cx(inputClass, s.searchInput)}
+                    placeholder="Tìm theo tên tệp ảnh…"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant={selectMode ? "secondary" : "ghost"}
+                  icon={<CheckSquare size={14} aria-hidden="true" />}
+                  onClick={() => {
+                    setSelectMode((v) => !v);
+                    setSelectedPaths([]);
+                  }}
+                >
+                  {selectMode ? "Đang chọn" : "Chọn nhiều"}
+                </Button>
+                {selectedPaths.length > 0 && (
+                  <div className={s.bulkBar}>
+                    <Button size="sm" variant="primary" icon={<Clapperboard size={13} />} onClick={() => void sendSelectedToVideo()}>
+                      Tạo video ({selectedPaths.length}) →
+                    </Button>
+                    <Button size="sm" variant="secondary" icon={<ImagePlus size={13} />} onClick={() => void sendSelectedToCreate()}>
+                      Gửi Tạo ảnh
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setSelectedPaths([])}>
+                      Bỏ chọn
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {folder && !folder.exists ? (
               <Empty
                 icon={<FolderX size={24} />}
-                title="This folder is gone"
-                text="It was moved, renamed or deleted in Finder."
+                title="Thư mục không còn tồn tại"
+                text="Thư mục đã bị di chuyển, đổi tên hoặc xóa khỏi ổ đĩa."
                 action={
                   <Button icon={<X size={15} />} onClick={() => forget(folder)}>
-                    Remove from the list
+                    Bỏ khỏi danh sách
                   </Button>
                 }
               />
@@ -297,40 +384,54 @@ export function Library() {
               <div className={s.loading}>
                 <Spinner />
               </div>
-            ) : items.length ? (
+            ) : filteredItems.length ? (
               <>
                 <div className={s.grid}>
-                  {items.map((img) => (
-                    <button
-                      key={img.path}
-                      type="button"
-                      className={`${s.tile} checker`}
-                      title={img.name}
-                      onClick={() => setOpenPath(img.path)}
-                    >
-                      <img src={img.thumb} alt={img.name} loading="lazy" />
-                    </button>
-                  ))}
+                  {filteredItems.map((img) => {
+                    const isChecked = selectedPaths.includes(img.path);
+                    return (
+                      <button
+                        key={img.path}
+                        type="button"
+                        className={cx(s.tile, isChecked && s.tileSelected)}
+                        title={img.name}
+                        onClick={() => (selectMode ? toggleSelectPath(img.path) : setOpenPath(img.path))}
+                      >
+                        <img src={img.thumb} alt={img.name} loading="lazy" />
+                        {selectMode && (
+                          <span className={cx(s.checkBadge, isChecked && s.checkBadgeOn)} aria-hidden="true">
+                            {isChecked && <Check size={12} />}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
                 {items.length < total && (
                   <Button className={s.loadMore} onClick={loadMore} loading={loadingMore}>
-                    Load more
+                    Tải thêm
                   </Button>
                 )}
               </>
             ) : (
               <Empty
                 icon={<ImageIcon size={24} />}
-                title="No images here yet"
+                title={search.trim() ? "Không tìm thấy ảnh phù hợp" : "Chưa có ảnh nào"}
                 text={
-                  path === defaultFolder
-                    ? "New images from Create and your workflows are saved here."
-                    : "Pick this folder in “Saving to” on Create, or make it the default above."
+                  search.trim()
+                    ? "Thử từ khóa khác hoặc xóa bộ lọc tìm kiếm."
+                    : path === defaultFolder
+                      ? "Ảnh mới từ Tạo ảnh và Quy trình sẽ tự động lưu tại đây."
+                      : "Chọn thư mục này trong phần Lưu vào ở Tạo ảnh, hoặc đặt làm mặc định ở trên."
                 }
                 action={
-                  <Button variant="primary" icon={<Sparkles size={16} />} onClick={() => navigate("/")}>
-                    Create an image
-                  </Button>
+                  search.trim() ? (
+                    <Button onClick={() => setSearch("")}>Xóa tìm kiếm</Button>
+                  ) : (
+                    <Button variant="primary" icon={<Sparkles size={16} />} onClick={() => navigate("/")}>
+                      Tạo ảnh ngay
+                    </Button>
+                  )
                 }
               />
             )}
@@ -343,8 +444,8 @@ export function Library() {
         onClose={() => setBrowsing(false)}
         onChoose={addFolder}
         initialPath={path}
-        title="Add a folder"
-        confirmLabel="Add this folder"
+        title="Thêm thư mục"
+        confirmLabel="Chọn thư mục này"
       />
       <RenameModal folder={renaming} onClose={() => setRenaming(null)} onSave={rename} />
       <Lightbox
@@ -358,10 +459,13 @@ export function Library() {
           return (
             <>
               <Button icon={<ImagePlus size={16} />} onClick={() => sendImageToCreate(image)}>
-                Use in Create
+                Dùng tạo ảnh
+              </Button>
+              <Button icon={<Clapperboard size={16} />} onClick={() => sendImageToVideo(image)}>
+                Tạo video
               </Button>
               <Button icon={<Trash2 size={16} />} onClick={() => deleteAt(index)}>
-                Delete
+                Xóa
               </Button>
             </>
           );
@@ -383,7 +487,7 @@ interface FolderRowProps {
 
 function FolderRow({ folder, selected, isDefault, onSelect, onPin, onRename, onForget }: FolderRowProps) {
   const pop = usePopover();
-  const meta = !folder.exists ? "Missing on disk" : `${isDefault ? "Default · " : ""}${plural(folder.count, "image")}`;
+  const meta = !folder.exists ? "Không tìm thấy trên đĩa" : `${isDefault ? "Mặc định · " : ""}${folder.count} ảnh`;
   return (
     <div
       className={cx(s.folder, selected && s.selected)}
@@ -398,14 +502,14 @@ function FolderRow({ folder, selected, isDefault, onSelect, onPin, onRename, onF
       <div className={s.folderText}>
         <div className={s.folderName}>
           <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{folder.name}</span>
-          {folder.pinned && <Star size={12} fill="currentColor" className={s.pinIcon} aria-label="Pinned" />}
+          {folder.pinned && <Star size={12} fill="currentColor" className={s.pinIcon} aria-label="Đã ghim" />}
         </div>
         <div className={cx(s.folderMeta, !folder.exists && s.missing)}>{meta}</div>
       </div>
       <IconButton
         ref={pop.anchor}
         small
-        label="Folder options"
+        label="Tùy chọn thư mục"
         className={s.more}
         onClick={(e) => {
           e.stopPropagation();
@@ -420,9 +524,9 @@ function FolderRow({ folder, selected, isDefault, onSelect, onPin, onRename, onF
           <Menu
             onDone={pop.close}
             items={[
-              { label: folder.pinned ? "Unpin" : "Pin to top", icon: <Star size={16} />, onSelect: onPin },
-              { label: "Rename label", icon: <Pencil size={16} />, onSelect: onRename },
-              { label: "Remove from list", icon: <X size={16} />, onSelect: onForget, danger: true, separatorBefore: true },
+              { label: folder.pinned ? "Bỏ ghim" : "Ghim lên đầu", icon: <Star size={16} />, onSelect: onPin },
+              { label: "Đổi tên nhãn", icon: <Pencil size={16} />, onSelect: onRename },
+              { label: "Bỏ khỏi danh sách", icon: <X size={16} />, onSelect: onForget, danger: true, separatorBefore: true },
             ]}
           />
         </div>
@@ -439,17 +543,17 @@ function RenameModal({ folder, onClose, onSave }: { folder: Folder | null; onClo
     <Modal
       open={!!folder}
       onClose={onClose}
-      title="Rename label"
+      title="Đổi tên nhãn"
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>Hủy</Button>
           <Button variant="primary" disabled={!name.trim()} onClick={submit}>
-            Save
+            Lưu
           </Button>
         </>
       }
     >
-      <Field label="Name shown in the app" hint="The folder on your Mac keeps its own name.">
+      <Field label="Tên hiển thị trong app" hint="Tên thư mục thật trên ổ đĩa không thay đổi.">
         <input
           className={inputClass}
           value={name}

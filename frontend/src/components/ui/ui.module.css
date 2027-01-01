@@ -16,7 +16,7 @@
   user-select: none;
 }
 .button:active:not(:disabled) {
-  transform: translateY(0.5px);
+  transform: scale(0.97);
 }
 .button:disabled {
   opacity: 0.45;
@@ -32,13 +32,12 @@
   font-size: var(--text-lg);
 }
 .primary {
-  background: var(--accent-fill);
-  color: var(--on-accent);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 40%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  box-shadow: none;
 }
 .primary:hover:not(:disabled) {
-  background: var(--accent-fill-hover);
+  background: var(--cta-hover);
 }
 .secondary {
   background: var(--surface);
@@ -124,6 +123,9 @@
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
   color: var(--accent-soft-text);
 }
+.chip:active:not(:disabled) {
+  transform: scale(0.94);
+}
 .chip:disabled {
   opacity: 0.45;
 }
@@ -135,13 +137,17 @@
   min-width: 180px;
   max-width: min(420px, calc(100vw - 24px));
   max-height: min(520px, calc(100vh - 24px));
+  max-height: min(520px, calc(100dvh - 24px));
   overflow: auto;
+  overscroll-behavior: contain;
   padding: var(--space-2);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-lg);
-  animation: pop var(--dur) var(--ease);
+  background: var(--dock-bg);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--dock-border);
+  border-radius: var(--kn-radius-panel);
+  box-shadow: var(--dock-shadow), var(--dock-rim);
+  animation: pop var(--kn-dur-fast) var(--kn-ease-out);
 }
 @keyframes pop {
   from {
@@ -319,31 +325,35 @@
 /* ---------- Segmented ---------- */
 .segmented {
   display: inline-flex;
-  padding: 3px;
+  padding: 2px;
   gap: 2px;
-  border-radius: var(--radius-full);
+  border-radius: var(--kn-radius-control);
   background: var(--surface-2);
   border: 1px solid var(--border);
 }
 .segment {
-  height: 28px;
-  padding: 0 12px;
+  height: 26px;
+  padding: 0 11px;
   border: none;
-  border-radius: var(--radius-full);
+  border-radius: 7px;
   background: transparent;
   color: var(--text-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: 560;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  white-space: nowrap;
+  transition: background var(--kn-dur-fast) var(--ease), color var(--kn-dur-fast) var(--ease), box-shadow var(--kn-dur-fast) var(--ease);
 }
 .segment:hover {
   color: var(--text);
 }
 .segment.on {
-  background: var(--surface);
+  background: var(--surface-3);
   color: var(--text);
-  /* The ring keeps the chosen segment visible in dark mode, where the surface is darker than the track. */
-  box-shadow: var(--shadow-sm), 0 0 0 1px var(--border-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+:global(:root:not([data-theme="dark"])) .segment.on {
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
 /* ---------- Switch ---------- */
@@ -381,13 +391,14 @@
 .textarea,
 .select {
   width: 100%;
-  min-height: 38px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  font-size: var(--text-md);
-  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease), background var(--dur) var(--ease);
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--kn-radius-control);
+  background-color: var(--surface-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+  transition: border-color var(--kn-dur-fast) var(--ease), box-shadow var(--kn-dur-fast) var(--ease), background-color var(--kn-dur-fast) var(--ease);
 }
 .textarea {
   resize: vertical;

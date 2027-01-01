@@ -9,17 +9,17 @@ import { Button, IconButton, Popover, cx, usePopover } from "./ui";
 import s from "./Shell.module.css";
 
 const NAV = [
-  { to: "/", label: "Create", icon: Sparkles, end: true },
-  { to: "/workflows", label: "Workflows", icon: Workflow, end: false },
+  { to: "/", label: "Tạo ảnh", icon: Sparkles, end: true },
+  { to: "/workflows", label: "Quy trình", icon: Workflow, end: false },
   { to: "/video3d", label: "Video", icon: Clapperboard, end: false },
-  { to: "/activity", label: "Activity", icon: Activity, end: false },
-  { to: "/library", label: "Library", icon: Images, end: false },
+  { to: "/activity", label: "Hoạt động", icon: Activity, end: false },
+  { to: "/library", label: "Thư viện", icon: Images, end: false },
 ];
 
 const THEMES: { value: Theme; label: string; icon: typeof Monitor }[] = [
-  { value: "system", label: "System", icon: Monitor },
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", label: "Hệ thống", icon: Monitor },
+  { value: "light", label: "Sáng", icon: Sun },
+  { value: "dark", label: "Tối", icon: Moon },
 ];
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -27,20 +27,24 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className={s.shell}>
-      <nav className={s.rail} aria-label="Main">
+      <nav className={s.rail} aria-label="Điều hướng chính">
         <NavLink to="/" className={s.logo} title="WiseAI Studio" aria-label="WiseAI Studio">
           <img src="/brand/avatar.png" alt="WiseAI Studio" />
         </NavLink>
-        {NAV.map(({ to, label, icon: Icon, end }) => (
-          <NavLink key={to} to={to} end={end} className={({ isActive }) => cx(s.item, isActive && s.active)}>
-            <Icon size={20} strokeWidth={1.9} />
-            {label}
-            {to === "/activity" && active > 0 && <span className={s.badge}>{active}</span>}
-          </NavLink>
-        ))}
+        <div className={s.navLinks}>
+          {NAV.map(({ to, label, icon: Icon, end }) => (
+            <NavLink key={to} to={to} end={end} className={({ isActive }) => cx(s.item, isActive && s.active)}>
+              <Icon size={19} strokeWidth={1.9} aria-hidden="true" />
+              <span className={s.itemLabel}>{label}</span>
+              {to === "/activity" && active > 0 && <span className={s.badge}>{active}</span>}
+            </NavLink>
+          ))}
+        </div>
         <div className={s.spacer} />
-        <ProviderIndicator />
-        <ThemeSwitch />
+        <div className={s.railFooter}>
+          <ProviderIndicator />
+          <ThemeSwitch />
+        </div>
       </nav>
       <main className={s.main}>{children}</main>
     </div>
@@ -69,11 +73,11 @@ function ThemeSwitch() {
 
   return (
     <>
-      <IconButton ref={pop.anchor} label={`Theme: ${current.label}`} active={pop.open} onClick={pop.toggle}>
-        <current.icon size={18} />
+      <IconButton ref={pop.anchor} label={`Giao diện: ${current.label}`} active={pop.open} onClick={pop.toggle}>
+        <current.icon size={18} aria-hidden="true" />
       </IconButton>
-      <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} placement="top-start" title="Theme" width={220}>
-        <div role="menu" aria-label="Theme">
+      <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} placement="top-start" title="Giao diện" width={236}>
+        <div role="menu" aria-label="Giao diện">
           {THEMES.map((t) => (
             <button
               key={t.value}
@@ -86,12 +90,12 @@ function ThemeSwitch() {
                 pop.close();
               }}
             >
-              <t.icon size={16} />
+              <t.icon size={16} aria-hidden="true" />
               <span className={s.themeLabel}>
                 {t.label}
-                {t.value === "system" && <span className={s.themeHint}>{systemDark ? "Dark" : "Light"} on this computer</span>}
+                {t.value === "system" && <span className={s.themeHint}>{systemDark ? "Tối" : "Sáng"} trên máy</span>}
               </span>
-              {theme === t.value && <Check size={16} className={s.themeCheck} />}
+              {theme === t.value && <Check size={16} className={s.themeCheck} aria-hidden="true" />}
             </button>
           ))}
         </div>
@@ -118,24 +122,24 @@ function ProviderIndicator() {
   const info = status?.provider ?? provider;
   const configured = connected && info?.configured === true;
   const busy = configured && active > 0;
-  const label = !connected ? "App offline" : !configured ? "API key not configured" : busy ? "Generating" : "API ready";
+  const label = !connected ? "Mất kết nối" : !configured ? "Chưa cấu hình API" : busy ? "Đang chạy…" : "API sẵn sàng";
 
   return (
     <>
-      <button ref={pop.anchor} className={s.engineButton} onClick={pop.toggle} aria-label={label} title={label}>
-        <span className={cx(s.dot, busy ? s.busy : configured ? s.online : s.offline)} />
+      <button ref={pop.anchor} type="button" className={s.engineButton} onClick={pop.toggle} aria-label={label} title={label}>
+        <span className={cx(s.dot, busy ? s.busy : configured ? s.online : s.offline)} aria-hidden="true" />
         <span>API</span>
       </button>
       <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} placement="top-start" width={310}>
         <div className={s.enginePanel}>
           <div className={s.engineTitle}>
-            <span className={cx(s.dot, busy ? s.busy : configured ? s.online : s.offline)} />
+            <span className={cx(s.dot, busy ? s.busy : configured ? s.online : s.offline)} aria-hidden="true" />
             {label}
           </div>
           {!connected ? (
-            <div>Can&apos;t reach the local server.</div>
+            <div>Không thể kết nối tới máy chủ cục bộ.</div>
           ) : !configured ? (
-            <div>Configure your API key, base URL, and models to start generating.</div>
+            <div>Cấu hình API key, base URL và model để bắt đầu tạo ảnh hoặc kịch bản.</div>
           ) : (
             <div className={s.models}>
               <button
@@ -171,13 +175,13 @@ function ProviderIndicator() {
           <Button
             size="sm"
             variant={configured ? "secondary" : "primary"}
-            icon={<Settings2 size={14} />}
+            icon={<Settings2 size={14} aria-hidden="true" />}
             onClick={() => {
               pop.close();
               openProviderModal("llm");
             }}
           >
-            Configure API…
+            Cấu hình API…
           </Button>
         </div>
       </Popover>
