@@ -48,6 +48,7 @@ interface EndpointDraft {
   copyKeyFrom: EndpointKind | null;
   model: string;
   editModel: string;
+  fallbackModel: string;
   multiImageEdit: boolean;
   maxConcurrency: number;
 }
@@ -60,6 +61,7 @@ const EMPTY_DRAFT: EndpointDraft = {
   copyKeyFrom: null,
   model: "",
   editModel: "",
+  fallbackModel: "",
   multiImageEdit: false,
   maxConcurrency: 6,
 };
@@ -105,6 +107,7 @@ function buildDrafts(p: ProviderStatus): Record<EndpointKind, EndpointDraft> {
       apiBase: img?.apiBase ?? p.apiBase,
       model: img?.model ?? p.imageModel,
       editModel: img?.editModel ?? p.imageEditModel,
+      fallbackModel: img?.fallbackModel ?? p.imageFallbackModel ?? "",
       multiImageEdit: img?.multiImageEdit ?? p.multiImageEdit,
       maxConcurrency: img?.maxConcurrency ?? p.maxConcurrency ?? 6,
     },
@@ -257,6 +260,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
             copyKeyFrom: imgD.apiKey.trim() ? undefined : imgD.copyKeyFrom ?? undefined,
             model: imgD.model.trim(),
             editModel: imgD.editModel.trim(),
+            fallbackModel: imgD.fallbackModel.trim(),
             multiImageEdit: imgD.multiImageEdit,
             maxConcurrency: imgD.maxConcurrency,
           },
@@ -333,7 +337,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
     <Modal
       open={open}
       onClose={onClose}
-      title="API Provider Settings (LLM · Image)"
+      title="Cài đặt API (LLM · Image)"
       size="wide"
       footer={
         <div className={s.footerRow}>
@@ -345,15 +349,15 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
               disabled={busy}
               onClick={() => void handleTest(activeEp)}
             >
-              Test {ENDPOINT_LABEL[activeEp]}
+              Kiểm tra {ENDPOINT_LABEL[activeEp]}
             </Button>
           </div>
           <div className={s.footerGroup}>
             <Button variant="ghost" onClick={onClose}>
-              Cancel
+              Hủy
             </Button>
             <Button variant="primary" icon={<Check size={15} />} loading={saving} disabled={testingKind !== null} onClick={handleSave}>
-              Save all
+              Lưu tất cả
             </Button>
           </div>
         </div>
@@ -500,6 +504,17 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
                     onChange={(e) => updateDraft("image", { editModel: e.target.value })}
                   />
                 </Field>
+                <Field
+                  label="Fallback model ID (optional)"
+                  hint="Automatically used if the primary image model fails."
+                >
+                  <input
+                    className={cx(inputClass, s.monoInput)}
+                    placeholder="e.g. gpt-image-2.6"
+                    value={curDraft.fallbackModel}
+                    onChange={(e) => updateDraft("image", { fallbackModel: e.target.value })}
+                  />
+                </Field>
                 <Field label="Parallel tasks" hint="Max images generated simultaneously.">
                   <Segmented<string>
                     label="Parallel tasks"
@@ -523,7 +538,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
           <div className={s.securityNote}>
             <KeyRound size={15} />
             <span>
-              Both API keys are stored separately in local SQLite and never sent back to the browser. Copy runs server-side. Voiceover runs locally with KorvaTTS (zero idle RAM).
+              Hai API key được lưu tách biệt trong SQLite local và không bao giờ trả ngược về trình duyệt. Giọng đọc KorvaTTS chạy 100% local. MCP Server: <code>http://127.0.0.1:8989/mcp</code>.
             </span>
           </div>
         </div>
@@ -592,8 +607,13 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
                 {visibleModels.map((mid) => {
                   const isMain = mid === curDraft.model;
                   const isEdit = activeEp === "image" && mid === curDraft.editModel;
+                  const isFallback = activeEp === "image" && mid === curDraft.fallbackModel;
                   return (
-                    <div key={mid} role="listitem" className={cx(s.modelRow, (isMain || isEdit) && s.modelRowActive)}>
+                    <div
+                      key={mid}
+                      role="listitem"
+                      className={cx(s.modelRow, (isMain || isEdit || isFallback) && s.modelRowActive)}
+                    >
                       <span className={s.modelId} title={mid}>
                         {mid}
                       </span>
@@ -607,14 +627,24 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
                           {ENDPOINT_LABEL[activeEp]}
                         </button>
                         {activeEp === "image" && (
-                          <button
-                            type="button"
-                            className={cx(s.pillBtn, isEdit && s.pillBtnActive)}
-                            onClick={() => updateDraft("image", { editModel: mid })}
-                          >
-                            {isEdit && <Check size={12} />}
-                            Edit
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className={cx(s.pillBtn, isEdit && s.pillBtnActive)}
+                              onClick={() => updateDraft("image", { editModel: mid })}
+                            >
+                              {isEdit && <Check size={12} />}
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className={cx(s.pillBtn, isFallback && s.pillBtnActive)}
+                              onClick={() => updateDraft("image", { fallbackModel: isFallback ? "" : mid })}
+                            >
+                              {isFallback && <Check size={12} />}
+                              Fallback
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>

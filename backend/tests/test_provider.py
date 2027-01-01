@@ -843,6 +843,266 @@ class ProviderClientAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pub["endpoints"]["llm"]["apiKeyPreview"], "sk-•••1111")
         self.assertEqual(pub["endpoints"]["image"]["apiKeyPreview"], "sk-•••1111")
 
+    def test_image_fallback_model_round_trip(self) -> None:
+        save_provider_config(
+            {
+                "image": {
+                    "model": "gpt-image-2",
+                    "fallbackModel": "gpt-image-2.6",
+                }
+            }
+        )
+        cfg = load_provider_config()
+        self.assertEqual(cfg.image_fallback_model, "gpt-image-2.6")
+        pub = public_status(cfg)
+        self.assertEqual(pub["imageFallbackModel"], "gpt-image-2.6")
+        self.assertEqual(pub["endpoints"]["image"]["fallbackModel"], "gpt-image-2.6")
+
+        # Legacy flat patch updates both flat and structured keys.
+        save_provider_config({"imageFallbackModel": "gpt-image-2.5-flare"})
+        cfg2 = load_provider_config()
+        self.assertEqual(cfg2.image_fallback_model, "gpt-image-2.5-flare")
+        pub2 = public_status(cfg2)
+        self.assertEqual(pub2["imageFallbackModel"], "gpt-image-2.5-flare")
+        self.assertEqual(pub2["endpoints"]["image"]["fallbackModel"], "gpt-image-2.5-flare")
+
+        # Clearing fallback via empty string clears both.
+        save_provider_config({"image": {"fallbackModel": ""}})
+        cfg3 = load_provider_config()
+        self.assertEqual(cfg3.image_fallback_model, "")
+
+    async def test_generate_falls_back_on_primary_failure_and_skips_auth_error(self) -> None:
+        class BadRequestError(Exception):
+            status_code = 400
+
+        class AuthenticationError(Exception):
+            status_code = 401
+
+        payload = _png_bytes((40, 180, 90))
+        save_provider_config(
+            {
+                "imageModel": "gpt-image-2",
+                "imageEditModel": "",
+                "imageFallbackModel": "gpt-image-2.6",
+            }
+        )
+
+        # 1) Primary fails with BadRequestError -> falls back to gpt-image-2.6 and returns PNG bytes.
+        called_models: list[str] = []
+
+        async def _fail_primary(**kwargs):
+            called_models.append(kwargs["model"])
+            if kwargs["model"] == "gpt-image-2":
+                raise BadRequestError("model error")
+            return {"data": [{"b64_json": base64.b64encode(payload).decode()}]}
+
+        fake_litellm = SimpleNamespace(aimage_generation=_fail_primary, aimage_edit=AsyncMock())
+        with patch("app.provider._import_litellm", return_value=fake_litellm):
+            images = await self.client.generate(
+                prompt="studio sneaker shot",
+                image_paths=[],
+                aspect="1:1",
+                size="1k",
+                quality="standard",
+                count=1,
+                transparent=False,
+            )
+        self.assertEqual(images, [payload])
+        self.assertEqual(called_models, ["gpt-image-2", "gpt-image-2.6"])
+
+        # 2) AuthenticationError must NOT trigger fallback.
+        auth_calls: list[str] = []
+
+        async def _fail_auth(**kwargs):
+            auth_calls.append(kwargs["model"])
+            raise AuthenticationError("bad api key")
+
+        fake_litellm_auth = SimpleNamespace(aimage_generation=_fail_auth, aimage_edit=AsyncMock())
+        with patch("app.provider._import_litellm", return_value=fake_litellm_auth):
+            with self.assertRaises(ProviderError) as auth_ctx:
+                await self.client.generate(
+                    prompt="studio sneaker shot",
+                    image_paths=[],
+                    aspect="1:1",
+                    size="1k",
+                    quality="standard",
+                    count=1,
+                    transparent=False,
+                )
+        self.assertFalse(auth_ctx.exception.allow_fallback)
+        self.assertEqual(auth_calls, ["gpt-image-2"])
+
+        # 3) Empty or identical fallback raises primary error without extra call.
+        for fb in ("", "gpt-image-2"):
+            save_provider_config({"image": {"fallbackModel": fb}})
+            single_calls: list[str] = []
+
+            async def _fail_single(calls: list[str] = single_calls, **kwargs):
+                calls.append(kwargs["model"])
+                raise BadRequestError("primary down")
+
+            fake_single = SimpleNamespace(aimage_generation=_fail_single, aimage_edit=AsyncMock())
+            with patch("app.provider._import_litellm", return_value=fake_single):
+                with self.assertRaises(ProviderError) as single_ctx:
+                    await self.client.generate(
+                        prompt="studio sneaker shot",
+                        image_paths=[],
+                        aspect="1:1",
+                        size="1k",
+                        quality="standard",
+                        count=1,
+                        transparent=False,
+                    )
+            self.assertNotIn("fallback", str(single_ctx.exception))
+            self.assertEqual(single_calls, ["gpt-image-2"])
+
+        # 4) Both primary and fallback fail -> error mentions both.
+        save_provider_config({"image": {"fallbackModel": "gpt-image-2.6"}})
+        both_calls: list[str] = []
+
+        async def _fail_both(**kwargs):
+            both_calls.append(kwargs["model"])
+            raise BadRequestError(f"{kwargs['model']} rejected")
+
+        fake_both = SimpleNamespace(aimage_generation=_fail_both, aimage_edit=AsyncMock())
+        with patch("app.provider._import_litellm", return_value=fake_both):
+            with self.assertRaises(ProviderError) as both_ctx:
+                await self.client.generate(
+                    prompt="studio sneaker shot",
+                    image_paths=[],
+                    aspect="1:1",
+                    size="1k",
+                    quality="standard",
+                    count=1,
+                    transparent=False,
+                )
+        self.assertEqual(both_calls, ["gpt-image-2", "gpt-image-2.6"])
+        self.assertIn("gpt-image-2 rejected", str(both_ctx.exception))
+        self.assertIn("gpt-image-2.6 also failed", str(both_ctx.exception))
+
+    async def test_generate_upstream_retry_drops_transparent_background(self) -> None:
+        class BadRequestError(Exception):
+            status_code = 400
+
+        save_provider_config({"imageModel": "gpt-image-2", "imageFallbackModel": "", "textModel": ""})
+        seen_kwargs: list[dict[str, object]] = []
+        payload = _png_bytes((200, 90, 40))
+
+        async def _upstream_then_ok(**kwargs):
+            seen_kwargs.append(dict(kwargs))
+            if len(seen_kwargs) < 3:
+                raise BadRequestError("Upstream rejected the request. Check the request format and parameters.")
+            return {"data": [{"b64_json": base64.b64encode(payload).decode()}]}
+
+        fake_litellm = SimpleNamespace(aimage_generation=_upstream_then_ok, aimage_edit=AsyncMock())
+        with (
+            patch("app.provider._import_litellm", return_value=fake_litellm),
+            patch("app.provider.asyncio.sleep", new_callable=AsyncMock),
+        ):
+            images = await self.client.generate(
+                prompt="isolated product sticker",
+                image_paths=[],
+                aspect="1:1",
+                size="1k",
+                quality="standard",
+                count=1,
+                transparent=True,
+            )
+        self.assertEqual(images, [payload])
+        self.assertEqual(len(seen_kwargs), 3)
+        self.assertEqual(seen_kwargs[0].get("background"), "transparent")
+        self.assertEqual(seen_kwargs[1].get("background"), "transparent")
+        self.assertNotIn("quality", seen_kwargs[1])
+        self.assertNotIn("background", seen_kwargs[2])
+
+    async def test_generate_omits_background_when_not_transparent(self) -> None:
+        save_provider_config({"imageModel": "gpt-image-2", "imageFallbackModel": "", "textModel": ""})
+        seen_kwargs: list[dict[str, object]] = []
+        payload = _png_bytes((20, 120, 220))
+
+        async def _ok_gen(**kwargs):
+            seen_kwargs.append(dict(kwargs))
+            return {"data": [{"b64_json": base64.b64encode(payload).decode()}]}
+
+        fake_litellm = SimpleNamespace(aimage_generation=_ok_gen, aimage_edit=AsyncMock())
+        with patch("app.provider._import_litellm", return_value=fake_litellm):
+            images = await self.client.generate(
+                prompt="minimal product photo",
+                image_paths=[],
+                aspect="1:1",
+                size="1k",
+                quality="standard",
+                count=1,
+                transparent=False,
+            )
+        self.assertEqual(images, [payload])
+        self.assertEqual(len(seen_kwargs), 1)
+        self.assertNotIn("background", seen_kwargs[0])
+
+    async def test_generate_uses_current_image_edit_legend(self) -> None:
+        save_provider_config({"imageModel": "gpt-image-2", "imageEditModel": "", "imageFallbackModel": ""})
+        p = Path(self.tmp.name) / "current.png"
+        p.write_bytes(_png_bytes((120, 120, 120)))
+        seen_prompt: list[str] = []
+        payload = _png_bytes((20, 180, 90))
+
+        async def _ok_edit(**kwargs):
+            seen_prompt.append(str(kwargs["prompt"]))
+            return {"data": [{"b64_json": base64.b64encode(payload).decode()}]}
+
+        fake_litellm = SimpleNamespace(aimage_generation=AsyncMock(), aimage_edit=_ok_edit)
+        with patch("app.provider._import_litellm", return_value=fake_litellm):
+            images = await self.client.generate(
+                prompt="Fix the typo on the logo",
+                image_paths=[p],
+                image_labels=["CURRENT IMAGE"],
+                aspect="1:1",
+                size="1k",
+                quality="standard",
+                count=1,
+                transparent=False,
+            )
+        self.assertEqual(images, [payload])
+        self.assertEqual(len(seen_prompt), 1)
+        self.assertIn("Editing CURRENT IMAGE.", seen_prompt[0])
+        self.assertIn("apply ONLY the user's requested changes", seen_prompt[0])
+        self.assertNotIn("KOL", seen_prompt[0])
+
+    async def test_fast_failover_skips_safety_rewrite_on_primary(self) -> None:
+        class BadRequestError(Exception):
+            status_code = 400
+
+        save_provider_config({"imageModel": "gpt-image-2", "imageFallbackModel": "gpt-image-2.6", "textModel": "claude-haiku-5-5"})
+        calls: list[tuple[str, bool]] = []
+        payload = _png_bytes((90, 200, 120))
+
+        async def _primary_upstream_then_fallback(**kwargs):
+            calls.append((str(kwargs["model"]), "background" in kwargs))
+            if kwargs["model"] == "gpt-image-2":
+                raise BadRequestError("Upstream rejected the request. Check the request format and parameters.")
+            return {"data": [{"b64_json": base64.b64encode(payload).decode()}]}
+
+        mock_audit = AsyncMock(return_value="rewritten")
+        fake_litellm = SimpleNamespace(aimage_generation=_primary_upstream_then_fallback, aimage_edit=AsyncMock())
+        with (
+            patch("app.provider._import_litellm", return_value=fake_litellm),
+            patch.object(self.client, "_audit_prompt_for_safety", new=mock_audit),
+            patch("app.provider.asyncio.sleep", new_callable=AsyncMock),
+        ):
+            images = await self.client.generate(
+                prompt="luxury shoe campaign",
+                image_paths=[],
+                aspect="1:1",
+                size="1k",
+                quality="standard",
+                count=1,
+                transparent=True,
+            )
+        self.assertEqual(images, [payload])
+        # Primary tries twice (full params -> minimal no-background), 0 LLM rewrites, then immediate fallback.
+        self.assertEqual(calls, [("gpt-image-2", True), ("gpt-image-2", False), ("gpt-image-2.6", True)])
+        mock_audit.assert_not_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()

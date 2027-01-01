@@ -106,6 +106,7 @@ export interface EndpointStatus {
   apiBase: string;
   model: string;
   editModel?: string;
+  fallbackModel?: string;
   multiImageEdit?: boolean;
   maxConcurrency?: number;
 }
@@ -124,6 +125,7 @@ export interface ProviderStatus {
   apiBase: string;
   imageModel: string;
   imageEditModel: string;
+  imageFallbackModel?: string;
   textModel: string;
   multiImageEdit: boolean;
   maxConcurrency: number;
@@ -138,6 +140,7 @@ export interface EndpointSettingsPatch {
   copyKeyFrom?: EndpointKind;
   model?: string;
   editModel?: string;
+  fallbackModel?: string;
   multiImageEdit?: boolean;
   maxConcurrency?: number;
 }
@@ -149,6 +152,7 @@ export interface ProviderSettingsPatch {
   clearApiKey?: boolean;
   imageModel?: string;
   imageEditModel?: string;
+  imageFallbackModel?: string;
   textModel?: string;
   multiImageEdit?: boolean;
   maxConcurrency?: number;

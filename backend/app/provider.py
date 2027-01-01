@@ -109,6 +109,10 @@ def classify_models(model_ids: list[str]) -> dict[str, Any]:
 class ProviderError(Exception):
     """A safe, user-facing provider request or configuration error."""
 
+    def __init__(self, message: str, *, allow_fallback: bool = True) -> None:
+        super().__init__(message)
+        self.allow_fallback = allow_fallback
+
 
 @dataclass(frozen=True)
 class ProviderConfig:
@@ -127,6 +131,7 @@ class ProviderConfig:
     llm_api_key: str = ""
     llm_has_stored_key: bool = False
     llm_has_env_key: bool = False
+    image_fallback_model: str = ""
 
 
 def _import_litellm() -> Any:
@@ -311,6 +316,12 @@ def load_provider_config() -> ProviderConfig:
         image_edit_model = str(stored.get("imageEditModel") or "").strip()
     else:
         image_edit_model = config.DEFAULT_IMAGE_EDIT_MODEL
+    if "fallbackModel" in img_sub:
+        image_fallback_model = str(img_sub.get("fallbackModel") or "").strip()
+    elif "imageFallbackModel" in stored:
+        image_fallback_model = str(stored.get("imageFallbackModel") or "").strip()
+    else:
+        image_fallback_model = config.DEFAULT_IMAGE_FALLBACK_MODEL
     text_model = str(llm_sub.get("model") or stored.get("textModel") or "").strip() or config.DEFAULT_TEXT_MODEL
 
     if "multiImageEdit" in img_sub:
@@ -342,6 +353,7 @@ def load_provider_config() -> ProviderConfig:
         llm_api_key=llm_key,
         llm_has_stored_key=bool(llm_stored_key),
         llm_has_env_key=bool(llm_env_key),
+        image_fallback_model=image_fallback_model,
     )
 
 
@@ -390,6 +402,8 @@ def _apply_endpoint_patch(
     if kind == "image":
         if "editModel" in sub_patch and sub_patch["editModel"] is not None:
             out["editModel"] = str(sub_patch["editModel"]).strip()
+        if "fallbackModel" in sub_patch and sub_patch["fallbackModel"] is not None:
+            out["fallbackModel"] = str(sub_patch["fallbackModel"]).strip()
         if "multiImageEdit" in sub_patch and sub_patch["multiImageEdit"] is not None:
             out["multiImageEdit"] = bool(sub_patch["multiImageEdit"])
         if "maxConcurrency" in sub_patch and sub_patch["maxConcurrency"] is not None:
@@ -415,6 +429,7 @@ def save_provider_config(patch: dict[str, Any]) -> ProviderConfig:
             "apiKey": current.get("apiKey", ""),
             "model": current.get("imageModel", prev_cfg.image_model),
             "editModel": current.get("imageEditModel", prev_cfg.image_edit_model),
+            "fallbackModel": current.get("imageFallbackModel", prev_cfg.image_fallback_model),
         }
     if not llm_cur and (current.get("apiBase") or current.get("apiKey") or current.get("providerMode")):
         llm_cur = {
@@ -467,6 +482,11 @@ def save_provider_config(patch: dict[str, Any]) -> ProviderConfig:
         current["imageEditModel"] = edit_m
         img_cur["editModel"] = edit_m
 
+    if "imageFallbackModel" in patch and patch["imageFallbackModel"] is not None:
+        fb_m = str(patch["imageFallbackModel"]).strip()
+        current["imageFallbackModel"] = fb_m
+        img_cur["fallbackModel"] = fb_m
+
     if "textModel" in patch and patch["textModel"] is not None:
         model = str(patch["textModel"]).strip()
         if model:
@@ -496,6 +516,8 @@ def save_provider_config(patch: dict[str, Any]) -> ProviderConfig:
             current["imageModel"] = img_cur["model"]
         if "editModel" in img_cur:
             current["imageEditModel"] = img_cur["editModel"]
+        if "fallbackModel" in img_cur:
+            current["imageFallbackModel"] = img_cur["fallbackModel"]
         if "multiImageEdit" in img_cur:
             current["multiImageEdit"] = bool(img_cur["multiImageEdit"])
         if "maxConcurrency" in img_cur:
@@ -532,6 +554,7 @@ def public_status(cfg: ProviderConfig | None = None) -> dict[str, Any]:
         "apiBase": active.api_base,
         "imageModel": active.image_model,
         "imageEditModel": active.image_edit_model,
+        "imageFallbackModel": active.image_fallback_model,
         "textModel": active.text_model,
         "multiImageEdit": active.multi_image_edit,
         "maxConcurrency": active.max_concurrency,
@@ -554,6 +577,7 @@ def public_status(cfg: ProviderConfig | None = None) -> dict[str, Any]:
                 "apiBase": active.api_base,
                 "model": active.image_model,
                 "editModel": active.image_edit_model,
+                "fallbackModel": active.image_fallback_model,
                 "multiImageEdit": active.multi_image_edit,
                 "maxConcurrency": active.max_concurrency,
             },
@@ -802,7 +826,7 @@ class ProviderClient:
         if _is_content_policy_error(error, secret):
             return ProviderError("Blocked by the provider's content safety policy — revise the prompt and retry.")
         if name == "AuthenticationError":
-            return ProviderError(f"API key rejected by provider: {detail}")
+            return ProviderError(f"API key rejected by provider: {detail}", allow_fallback=False)
         if name == "PermissionDeniedError":
             return ProviderError(f"Access denied for this model or key: {detail}")
         if name == "RateLimitError":
@@ -899,6 +923,264 @@ class ProviderClient:
             return None
         return revised
 
+    async def _generate_with_model(
+        self,
+        cfg: ProviderConfig,
+        *,
+        primary_model: str,
+        edit_model: str,
+        text: str,
+        image_paths: list[Path],
+        aspect: str,
+        mapped_size: str,
+        mapped_quality: str,
+        n: int,
+        transparent: bool,
+        prompt_grounded: bool,
+        labels: list[str],
+        legend: str,
+        image_limit: asyncio.Semaphore,
+        litellm: Any,
+        max_upstream_retries: int = MAX_UPSTREAM_RETRIES,
+        allow_safety_rewrite: bool = True,
+    ) -> list[bytes]:
+        fallback_to_generate = False
+        current_size = mapped_size
+        std_size = _standard_openai_size(aspect)
+        current_text = text
+        if image_paths:
+            model = edit_model
+            try:
+                kwargs = build_litellm_kwargs(cfg, model)
+                if len(image_paths) > 1 and not cfg.multi_image_edit:
+                    sheet_bytes, _ = await asyncio.to_thread(_compose_reference_sheet, list(zip(labels, image_paths, strict=True)))
+                    sheet_note = (
+                        f"The single reference sheet combines {', '.join(labels)} in a labeled grid (left-to-right, top-to-bottom)."
+                    )
+                    edit_prefix = f"{legend}\n{sheet_note}" if legend else sheet_note
+                    edit_streams: list[tuple[bytes, str]] = [(sheet_bytes, "reference-sheet.png")]
+                else:
+                    edit_prefix = legend
+                    normalized = await asyncio.gather(
+                        *(asyncio.to_thread(_normalized_image, path, not transparent) for path in image_paths)
+                    )
+                    edit_streams = [
+                        (data, f"reference-{i + 1}.{'png' if mime == 'image/png' else 'jpg'}") for i, (data, mime) in enumerate(normalized)
+                    ]
+
+                def _compose_edit_prompt(body: str) -> str:
+                    return f"{edit_prefix}\n\n{body}" if edit_prefix else body
+
+                transient_attempt = 0
+                upstream_attempt = 0
+                safety_rewrites = 0
+                minimal_params = False
+                drop_background = False
+                tried_std_size = current_size == std_size
+                while True:
+                    streams = [_named_bytes_io(data, name) for data, name in edit_streams]
+                    edit_images: Any = streams[0] if len(streams) == 1 else streams
+                    edit_call_kwargs: dict[str, Any] = {
+                        "image": edit_images,
+                        "prompt": _compose_edit_prompt(current_text),
+                        "n": n,
+                        "size": current_size,
+                        **kwargs,
+                    }
+                    if not minimal_params:
+                        edit_call_kwargs["quality"] = mapped_quality
+                        edit_call_kwargs["output_format"] = "png"
+                        if transparent:
+                            edit_call_kwargs["background"] = "transparent"
+                    elif transparent and not drop_background:
+                        edit_call_kwargs["background"] = "transparent"
+                    try:
+                        async with image_limit:
+                            response = await litellm.aimage_edit(**edit_call_kwargs)
+                        return await self._extract_images(response)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as edit_error:
+                        sanitized_edit = _sanitize_error_message(str(edit_error), cfg.api_key)
+                        sanitized_edit_low = sanitized_edit.lower()
+                        if "images/edits" in sanitized_edit_low and not _is_transient_exception(edit_error):
+                            log.info("Edit route unsupported for %s; falling back to /images/generations", model)
+                            fallback_to_generate = True
+                            break
+                        if (
+                            allow_safety_rewrite
+                            and safety_rewrites < MAX_SAFETY_REWRITES
+                            and cfg.text_model
+                            and _is_content_policy_error(edit_error, cfg.api_key)
+                        ):
+                            revised = await self._audit_prompt_for_safety(cfg, current_text, sanitized_edit)
+                            if revised:
+                                log.warning(
+                                    "Content safety block on %s (%s); audited prompt and retrying",
+                                    model,
+                                    sanitized_edit,
+                                )
+                                current_text = revised
+                                safety_rewrites += 1
+                                continue
+                        if not tried_std_size and current_size != std_size and _is_size_rejection(edit_error, cfg.api_key):
+                            log.info("Provider rejected size %s for %s; retrying with %s", current_size, model, std_size)
+                            current_size = std_size
+                            tried_std_size = True
+                            continue
+                        if transient_attempt < MAX_TRANSIENT_RETRIES and _is_transient_exception(edit_error):
+                            delay = TRANSIENT_RETRY_DELAYS[transient_attempt]
+                            transient_attempt += 1
+                            log.warning(
+                                "Transient image edit error on %s (%s); retry %d/%d in %.1fs",
+                                model,
+                                sanitized_edit,
+                                transient_attempt,
+                                MAX_TRANSIENT_RETRIES,
+                                delay,
+                            )
+                            await asyncio.sleep(delay)
+                            continue
+                        if upstream_attempt < max_upstream_retries and _is_upstream_rejected_error(edit_error, cfg.api_key):
+                            delay = UPSTREAM_RETRY_DELAYS[upstream_attempt]
+                            if upstream_attempt == 0:
+                                current_size = std_size
+                                tried_std_size = True
+                                minimal_params = True
+                                if max_upstream_retries == 1:
+                                    drop_background = True
+                            else:
+                                drop_background = True
+                                if allow_safety_rewrite and safety_rewrites < MAX_SAFETY_REWRITES and cfg.text_model:
+                                    revised = await self._audit_prompt_for_safety(cfg, current_text, sanitized_edit)
+                                    if revised:
+                                        current_text = revised
+                                        safety_rewrites += 1
+                            upstream_attempt += 1
+                            log.warning(
+                                "Upstream rejected image edit on %s (%s); retry %d/%d in %.1fs (minimal=%s, drop_bg=%s, safety_rewrites=%d)",
+                                model,
+                                sanitized_edit,
+                                upstream_attempt,
+                                max_upstream_retries,
+                                delay,
+                                minimal_params,
+                                drop_background,
+                                safety_rewrites,
+                            )
+                            await asyncio.sleep(delay)
+                            continue
+                        raise
+            except ProviderError:
+                raise
+            except Exception as error:
+                raise self._map_exception(error, cfg.api_key) from error
+
+        if not image_paths or fallback_to_generate:
+            if image_paths and not prompt_grounded and cfg.text_model:
+                ground_input = f"{legend}\n\n{current_text}" if legend else current_text
+                current_text = await self.enhance(ground_input, image_paths, VISION_GROUNDING_INSTRUCTIONS)
+            try:
+                kwargs = build_litellm_kwargs(cfg, primary_model)
+                transient_attempt = 0
+                upstream_attempt = 0
+                safety_rewrites = 0
+                minimal_params = False
+                drop_background = False
+                tried_std_size = current_size == std_size
+                while True:
+                    gen_call_kwargs: dict[str, Any] = {
+                        "prompt": current_text,
+                        "n": n,
+                        "size": current_size,
+                        **kwargs,
+                    }
+                    if not minimal_params:
+                        gen_call_kwargs["quality"] = mapped_quality
+                        gen_call_kwargs["output_format"] = "png"
+                        if transparent:
+                            gen_call_kwargs["background"] = "transparent"
+                    elif transparent and not drop_background:
+                        gen_call_kwargs["background"] = "transparent"
+                    try:
+                        async with image_limit:
+                            response = await litellm.aimage_generation(**gen_call_kwargs)
+                        return await self._extract_images(response)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as gen_error:
+                        sanitized_gen = _sanitize_error_message(str(gen_error), cfg.api_key)
+                        if (
+                            allow_safety_rewrite
+                            and safety_rewrites < MAX_SAFETY_REWRITES
+                            and cfg.text_model
+                            and _is_content_policy_error(gen_error, cfg.api_key)
+                        ):
+                            revised = await self._audit_prompt_for_safety(cfg, current_text, sanitized_gen)
+                            if revised:
+                                log.warning(
+                                    "Content safety block on %s (%s); audited prompt and retrying",
+                                    primary_model,
+                                    sanitized_gen,
+                                )
+                                current_text = revised
+                                safety_rewrites += 1
+                                continue
+                        if not tried_std_size and current_size != std_size and _is_size_rejection(gen_error, cfg.api_key):
+                            log.info("Provider rejected size %s for %s; retrying with %s", current_size, primary_model, std_size)
+                            current_size = std_size
+                            tried_std_size = True
+                            continue
+                        if transient_attempt < MAX_TRANSIENT_RETRIES and _is_transient_exception(gen_error):
+                            delay = TRANSIENT_RETRY_DELAYS[transient_attempt]
+                            transient_attempt += 1
+                            log.warning(
+                                "Transient image generation error on %s (%s); retry %d/%d in %.1fs",
+                                primary_model,
+                                sanitized_gen,
+                                transient_attempt,
+                                MAX_TRANSIENT_RETRIES,
+                                delay,
+                            )
+                            await asyncio.sleep(delay)
+                            continue
+                        if upstream_attempt < max_upstream_retries and _is_upstream_rejected_error(gen_error, cfg.api_key):
+                            delay = UPSTREAM_RETRY_DELAYS[upstream_attempt]
+                            if upstream_attempt == 0:
+                                current_size = std_size
+                                tried_std_size = True
+                                minimal_params = True
+                                if max_upstream_retries == 1:
+                                    drop_background = True
+                            else:
+                                drop_background = True
+                                if allow_safety_rewrite and safety_rewrites < MAX_SAFETY_REWRITES and cfg.text_model:
+                                    revised = await self._audit_prompt_for_safety(cfg, current_text, sanitized_gen)
+                                    if revised:
+                                        current_text = revised
+                                        safety_rewrites += 1
+                            upstream_attempt += 1
+                            log.warning(
+                                "Upstream rejected image generation on %s (%s); retry %d/%d in %.1fs (minimal=%s, drop_bg=%s, safety_rewrites=%d)",
+                                primary_model,
+                                sanitized_gen,
+                                upstream_attempt,
+                                max_upstream_retries,
+                                delay,
+                                minimal_params,
+                                drop_background,
+                                safety_rewrites,
+                            )
+                            await asyncio.sleep(delay)
+                            continue
+                        raise
+            except ProviderError:
+                raise
+            except Exception as error:
+                raise self._map_exception(error, cfg.api_key) from error
+
+        raise ProviderError("Couldn't generate image.")
+
     async def generate(
         self,
         *,
@@ -933,230 +1215,81 @@ class ProviderClient:
         )
         legend = ""
         if labels:
-            kol_labels = [lbl for lbl in labels if lbl.upper().startswith("KOL")]
-            prod_labels = [lbl for lbl in labels if lbl.upper().startswith("PRODUCT")]
-            parts: list[str] = []
-            if kol_labels:
-                parts.append(f"{', '.join(kol_labels)} (strict face, hair & identity lock)")
-            if prod_labels:
-                parts.append(f"{', '.join(prod_labels)} (strict product packaging, logo & label lock)")
-            other_labels = [lbl for lbl in labels if lbl not in kol_labels and lbl not in prod_labels]
-            if other_labels:
-                parts.append(f"{', '.join(other_labels)} (visual reference)")
-            legend = f"Attached reference images: {'; '.join(parts)}. Preserve KOL identity and exact product details faithfully."
+            current_labels = [lbl for lbl in labels if lbl.upper().startswith("CURRENT IMAGE")]
+            if current_labels:
+                extra_labels = [lbl for lbl in labels if lbl not in current_labels]
+                extra_note = f" Additional references: {', '.join(extra_labels)}." if extra_labels else ""
+                legend = (
+                    "Editing CURRENT IMAGE. Preserve composition, subjects, style, and untouched details "
+                    f"from CURRENT IMAGE faithfully; apply ONLY the user's requested changes.{extra_note}"
+                )
+            else:
+                kol_labels = [lbl for lbl in labels if lbl.upper().startswith("KOL")]
+                prod_labels = [lbl for lbl in labels if lbl.upper().startswith("PRODUCT")]
+                parts: list[str] = []
+                if kol_labels:
+                    parts.append(f"{', '.join(kol_labels)} (strict face, hair & identity lock)")
+                if prod_labels:
+                    parts.append(f"{', '.join(prod_labels)} (strict product packaging, logo & label lock)")
+                other_labels = [lbl for lbl in labels if lbl not in kol_labels and lbl not in prod_labels]
+                if other_labels:
+                    parts.append(f"{', '.join(other_labels)} (visual reference)")
+                legend = f"Attached reference images: {'; '.join(parts)}. Preserve KOL identity and exact product details faithfully."
 
-        fallback_to_generate = False
-        current_size = mapped_size
-        std_size = _standard_openai_size(aspect)
-        current_text = text
-        if image_paths:
-            model = cfg.image_edit_model or cfg.image_model
-            try:
-                kwargs = build_litellm_kwargs(cfg, model)
-                if len(image_paths) > 1 and not cfg.multi_image_edit:
-                    sheet_bytes, _ = await asyncio.to_thread(_compose_reference_sheet, list(zip(labels, image_paths, strict=True)))
-                    sheet_note = (
-                        f"The single reference sheet combines {', '.join(labels)} in a labeled grid (left-to-right, top-to-bottom)."
+        primary_model = cfg.image_model
+        edit_model = cfg.image_edit_model or cfg.image_model
+        attempted_model = edit_model if image_paths else primary_model
+        fallback_model = cfg.image_fallback_model.strip()
+        has_fallback = bool(fallback_model and fallback_model != attempted_model and (image_paths or fallback_model != primary_model))
+        try:
+            return await self._generate_with_model(
+                cfg,
+                primary_model=primary_model,
+                edit_model=edit_model,
+                text=text,
+                image_paths=image_paths,
+                aspect=aspect,
+                mapped_size=mapped_size,
+                mapped_quality=mapped_quality,
+                n=n,
+                transparent=transparent,
+                prompt_grounded=prompt_grounded,
+                labels=labels,
+                legend=legend,
+                image_limit=image_limit,
+                litellm=litellm,
+                max_upstream_retries=1 if has_fallback else MAX_UPSTREAM_RETRIES,
+                allow_safety_rewrite=not has_fallback,
+            )
+        except ProviderError as primary_err:
+            if primary_err.allow_fallback and has_fallback:
+                log.warning("Primary image model %s failed (%s); falling back to %s", attempted_model, primary_err, fallback_model)
+                try:
+                    return await self._generate_with_model(
+                        cfg,
+                        primary_model=fallback_model,
+                        edit_model=fallback_model,
+                        text=text,
+                        image_paths=image_paths,
+                        aspect=aspect,
+                        mapped_size=mapped_size,
+                        mapped_quality=mapped_quality,
+                        n=n,
+                        transparent=transparent,
+                        prompt_grounded=prompt_grounded,
+                        labels=labels,
+                        legend=legend,
+                        image_limit=image_limit,
+                        litellm=litellm,
+                        max_upstream_retries=MAX_UPSTREAM_RETRIES,
+                        allow_safety_rewrite=True,
                     )
-                    edit_prefix = f"{legend}\n{sheet_note}" if legend else sheet_note
-                    edit_streams: list[tuple[bytes, str]] = [(sheet_bytes, "reference-sheet.png")]
-                else:
-                    edit_prefix = legend
-                    normalized = await asyncio.gather(
-                        *(asyncio.to_thread(_normalized_image, path, not transparent) for path in image_paths)
-                    )
-                    edit_streams = [
-                        (data, f"reference-{i + 1}.{'png' if mime == 'image/png' else 'jpg'}") for i, (data, mime) in enumerate(normalized)
-                    ]
-
-                def _compose_edit_prompt(body: str) -> str:
-                    return f"{edit_prefix}\n\n{body}" if edit_prefix else body
-
-                transient_attempt = 0
-                upstream_attempt = 0
-                safety_rewrites = 0
-                minimal_params = False
-                tried_std_size = current_size == std_size
-                while True:
-                    streams = [_named_bytes_io(data, name) for data, name in edit_streams]
-                    edit_images: Any = streams[0] if len(streams) == 1 else streams
-                    edit_call_kwargs: dict[str, Any] = {
-                        "image": edit_images,
-                        "prompt": _compose_edit_prompt(current_text),
-                        "n": n,
-                        "size": current_size,
-                        **kwargs,
-                    }
-                    if not minimal_params:
-                        edit_call_kwargs["quality"] = mapped_quality
-                        edit_call_kwargs["output_format"] = "png"
-                        edit_call_kwargs["background"] = "transparent" if transparent else "opaque"
-                    elif transparent:
-                        edit_call_kwargs["background"] = "transparent"
-                    try:
-                        async with image_limit:
-                            response = await litellm.aimage_edit(**edit_call_kwargs)
-                        return await self._extract_images(response)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as edit_error:
-                        sanitized_edit = _sanitize_error_message(str(edit_error), cfg.api_key)
-                        sanitized_edit_low = sanitized_edit.lower()
-                        if "images/edits" in sanitized_edit_low and not _is_transient_exception(edit_error):
-                            log.info("Edit route unsupported for %s; falling back to /images/generations", model)
-                            fallback_to_generate = True
-                            break
-                        if safety_rewrites < MAX_SAFETY_REWRITES and cfg.text_model and _is_content_policy_error(edit_error, cfg.api_key):
-                            revised = await self._audit_prompt_for_safety(cfg, current_text, sanitized_edit)
-                            if revised:
-                                log.warning(
-                                    "Content safety block on %s (%s); audited prompt and retrying",
-                                    model,
-                                    sanitized_edit,
-                                )
-                                current_text = revised
-                                safety_rewrites += 1
-                                continue
-                        if not tried_std_size and current_size != std_size and _is_size_rejection(edit_error, cfg.api_key):
-                            log.info("Provider rejected size %s for %s; retrying with %s", current_size, model, std_size)
-                            current_size = std_size
-                            tried_std_size = True
-                            continue
-                        if transient_attempt < MAX_TRANSIENT_RETRIES and _is_transient_exception(edit_error):
-                            delay = TRANSIENT_RETRY_DELAYS[transient_attempt]
-                            transient_attempt += 1
-                            log.warning(
-                                "Transient image edit error on %s (%s); retry %d/%d in %.1fs",
-                                model,
-                                sanitized_edit,
-                                transient_attempt,
-                                MAX_TRANSIENT_RETRIES,
-                                delay,
-                            )
-                            await asyncio.sleep(delay)
-                            continue
-                        if upstream_attempt < MAX_UPSTREAM_RETRIES and _is_upstream_rejected_error(edit_error, cfg.api_key):
-                            delay = UPSTREAM_RETRY_DELAYS[upstream_attempt]
-                            if upstream_attempt == 0:
-                                current_size = std_size
-                                tried_std_size = True
-                                minimal_params = True
-                            elif safety_rewrites < MAX_SAFETY_REWRITES and cfg.text_model:
-                                revised = await self._audit_prompt_for_safety(cfg, current_text, sanitized_edit)
-                                if revised:
-                                    current_text = revised
-                                    safety_rewrites += 1
-                            upstream_attempt += 1
-                            log.warning(
-                                "Upstream rejected image edit on %s (%s); retry %d/%d in %.1fs (minimal=%s, safety_rewrites=%d)",
-                                model,
-                                sanitized_edit,
-                                upstream_attempt,
-                                MAX_UPSTREAM_RETRIES,
-                                delay,
-                                minimal_params,
-                                safety_rewrites,
-                            )
-                            await asyncio.sleep(delay)
-                            continue
-                        raise
-            except ProviderError:
-                raise
-            except Exception as error:
-                raise self._map_exception(error, cfg.api_key) from error
-
-        if not image_paths or fallback_to_generate:
-            if image_paths and not prompt_grounded and cfg.text_model:
-                ground_input = f"{legend}\n\n{current_text}" if legend else current_text
-                current_text = await self.enhance(ground_input, image_paths, VISION_GROUNDING_INSTRUCTIONS)
-            try:
-                kwargs = build_litellm_kwargs(cfg, cfg.image_model)
-                transient_attempt = 0
-                upstream_attempt = 0
-                safety_rewrites = 0
-                minimal_params = False
-                tried_std_size = current_size == std_size
-                while True:
-                    gen_call_kwargs: dict[str, Any] = {
-                        "prompt": current_text,
-                        "n": n,
-                        "size": current_size,
-                        **kwargs,
-                    }
-                    if not minimal_params:
-                        gen_call_kwargs["quality"] = mapped_quality
-                        gen_call_kwargs["output_format"] = "png"
-                        gen_call_kwargs["background"] = "transparent" if transparent else "opaque"
-                    elif transparent:
-                        gen_call_kwargs["background"] = "transparent"
-                    try:
-                        async with image_limit:
-                            response = await litellm.aimage_generation(**gen_call_kwargs)
-                        return await self._extract_images(response)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as gen_error:
-                        sanitized_gen = _sanitize_error_message(str(gen_error), cfg.api_key)
-                        if safety_rewrites < MAX_SAFETY_REWRITES and cfg.text_model and _is_content_policy_error(gen_error, cfg.api_key):
-                            revised = await self._audit_prompt_for_safety(cfg, current_text, sanitized_gen)
-                            if revised:
-                                log.warning(
-                                    "Content safety block on %s (%s); audited prompt and retrying",
-                                    cfg.image_model,
-                                    sanitized_gen,
-                                )
-                                current_text = revised
-                                safety_rewrites += 1
-                                continue
-                        if not tried_std_size and current_size != std_size and _is_size_rejection(gen_error, cfg.api_key):
-                            log.info("Provider rejected size %s for %s; retrying with %s", current_size, cfg.image_model, std_size)
-                            current_size = std_size
-                            tried_std_size = True
-                            continue
-                        if transient_attempt < MAX_TRANSIENT_RETRIES and _is_transient_exception(gen_error):
-                            delay = TRANSIENT_RETRY_DELAYS[transient_attempt]
-                            transient_attempt += 1
-                            log.warning(
-                                "Transient image generation error on %s (%s); retry %d/%d in %.1fs",
-                                cfg.image_model,
-                                sanitized_gen,
-                                transient_attempt,
-                                MAX_TRANSIENT_RETRIES,
-                                delay,
-                            )
-                            await asyncio.sleep(delay)
-                            continue
-                        if upstream_attempt < MAX_UPSTREAM_RETRIES and _is_upstream_rejected_error(gen_error, cfg.api_key):
-                            delay = UPSTREAM_RETRY_DELAYS[upstream_attempt]
-                            if upstream_attempt == 0:
-                                current_size = std_size
-                                tried_std_size = True
-                                minimal_params = True
-                            elif safety_rewrites < MAX_SAFETY_REWRITES and cfg.text_model:
-                                revised = await self._audit_prompt_for_safety(cfg, current_text, sanitized_gen)
-                                if revised:
-                                    current_text = revised
-                                    safety_rewrites += 1
-                            upstream_attempt += 1
-                            log.warning(
-                                "Upstream rejected image generation on %s (%s); retry %d/%d in %.1fs (minimal=%s, safety_rewrites=%d)",
-                                cfg.image_model,
-                                sanitized_gen,
-                                upstream_attempt,
-                                MAX_UPSTREAM_RETRIES,
-                                delay,
-                                minimal_params,
-                                safety_rewrites,
-                            )
-                            await asyncio.sleep(delay)
-                            continue
-                        raise
-            except ProviderError:
-                raise
-            except Exception as error:
-                raise self._map_exception(error, cfg.api_key) from error
-
-        raise ProviderError("Couldn't generate image.")
+                except ProviderError as fallback_err:
+                    raise ProviderError(
+                        f"{primary_err} (fallback {fallback_model} also failed: {fallback_err})",
+                        allow_fallback=False,
+                    ) from fallback_err
+            raise
 
     async def _enhance_anthropic_messages(
         self,

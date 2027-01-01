@@ -83,6 +83,7 @@ class EndpointSettingsPatch(BaseModel):
     copyKeyFrom: Literal["llm", "image"] | None = None
     model: str | None = Field(None, max_length=256)
     editModel: str | None = Field(None, max_length=256)
+    fallbackModel: str | None = Field(None, max_length=256)
     multiImageEdit: bool | None = None
     maxConcurrency: int | None = Field(None, ge=1, le=12)
 
@@ -94,6 +95,7 @@ class ProviderSettingsPatch(BaseModel):
     clearApiKey: bool = False
     imageModel: str | None = Field(None, max_length=256)
     imageEditModel: str | None = Field(None, max_length=256)
+    imageFallbackModel: str | None = Field(None, max_length=256)
     textModel: str | None = Field(None, max_length=256)
     multiImageEdit: bool | None = None
     maxConcurrency: int | None = Field(None, ge=1, le=12)

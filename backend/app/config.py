@@ -36,6 +36,7 @@ DEFAULT_API_KEY = (os.environ.get("STUDIO_API_KEY") or os.environ.get("OPENAI_AP
 DEFAULT_API_BASE = (os.environ.get("STUDIO_API_BASE") or os.environ.get("OPENAI_API_BASE") or "").strip().rstrip("/")
 DEFAULT_IMAGE_MODEL = (os.environ.get("STUDIO_IMAGE_MODEL") or "openai/gpt-image-1").strip()
 DEFAULT_IMAGE_EDIT_MODEL = (os.environ.get("STUDIO_IMAGE_EDIT_MODEL") or "").strip()
+DEFAULT_IMAGE_FALLBACK_MODEL = (os.environ.get("STUDIO_IMAGE_FALLBACK_MODEL") or "").strip()
 DEFAULT_TEXT_MODEL = (os.environ.get("STUDIO_TEXT_MODEL") or "openai/gpt-4o-mini").strip()
 DEFAULT_MULTI_IMAGE_EDIT = os.environ.get("STUDIO_MULTI_IMAGE_EDIT", "").strip().lower() in {"1", "true", "yes"}
 
