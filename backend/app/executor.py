@@ -956,6 +956,13 @@ class Executor:
         self._set_node(run_id, node_id, progress=0.25)
         self.publish_run(run_id)
 
+        scene_ids = list({str(sc.get("imageAssetId") or "").strip() for sc in scenes if sc.get("imageAssetId")})
+        found_scene_assets = db.assets_by_ids(scene_ids) if scene_ids else {}
+        scene_asset_map = {
+            aid: Path(found_scene_assets[aid]["path"])
+            for aid in scene_ids
+            if aid in found_scene_assets and Path(found_scene_assets[aid]["path"]).is_file()
+        }
         built = await video3d.build_and_validate_scene(
             project_id=pid,
             idea=idea,
@@ -965,6 +972,7 @@ class Executor:
             duration=duration,
             fps=fps,
             asset_paths=input_paths,
+            scene_asset_map=scene_asset_map,
         )
         db.update_video3d(
             pid,
@@ -993,6 +1001,7 @@ class Executor:
                 settings={"width": w, "height": h, "fps": fps, "frames": frames, "hud": hud, "style": style},
                 scenes=scenes,
                 asset_paths=input_paths,
+                scene_asset_map=scene_asset_map,
             )
             db.update_video3d(pid, script=scenes, duration=duration)
 

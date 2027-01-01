@@ -26,20 +26,24 @@ import aiohttp
 from PIL import Image, ImageDraw, ImageOps
 
 from . import config, tts
+from .video3d_photo_template import PHOTO_MOTION_HTML, PHOTO_MOTION_JS_TEMPLATE
 from .video3d_template import HOST_HTML, HOST_JS_TEMPLATE
 from .provider import provider_client
 
 log = logging.getLogger("studio.video3d")
 
 DEFAULT_STYLE = "editorial"
+VALID_CAMERA_MOTIONS = {"push", "orbit", "handheld", "parallax"}
+VALID_TRANSITIONS = {"fade", "cut", "zoom", "slide"}
 _GITHUB_REPO_RE = re.compile(r"https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 
 def normalize_style(style: str | None) -> str:
-    """Normalize legacy or unknown style ids to the single pure-code 'editorial' style."""
-    del style
+    """Preserve 'photo_motion' and normalize legacy or unknown style ids to 'editorial'."""
+    if style == "photo_motion":
+        return "photo_motion"
     return DEFAULT_STYLE
 
 
@@ -128,7 +132,7 @@ async def _fetch_github_context(idea: str) -> str:
 STYLE_PRESETS: dict[str, dict[str, str]] = {
     "editorial": {
         "id": "editorial",
-        "label": "3D Studio Motion",
+        "label": "3D Explainer",
         "description": (
             "Pure-code light-mode 3D isometric studio motion graphics with directional lighting, "
             "an animated stickman narrator, MC voice & synced SFX ($0)."
@@ -138,14 +142,55 @@ STYLE_PRESETS: dict[str, dict[str, str]] = {
             "hosted by an expressive animated stickman narrator with continuous motion and synced sound effects."
         ),
     },
+    "photo_motion": {
+        "id": "photo_motion",
+        "label": "Ảnh → Motion",
+        "description": (
+            "Real product or scene photography animated with silky 30fps camera choreography "
+            "(Push-in, Orbit, Handheld, Parallax), transitions, captions, CTA, and local KorvaTTS."
+        ),
+        "direction": (
+            "Commercial product-focused short video combining authentic photography, dynamic camera motion, "
+            "tight Hook → Demo → Proof → CTA pacing, concise on-screen captions, and natural spoken narration."
+        ),
+    },
 }
 
 ASPECT_DIMENSIONS: dict[str, tuple[int, int]] = {
     "9:16": (720, 1280),
-    "1:1": (960, 960),
-    "16:9": (1280, 720),
+    "3:4": (720, 960),
     "4:5": (768, 960),
+    "1:1": (960, 960),
+    "4:3": (960, 720),
+    "16:9": (1280, 720),
 }
+
+PHOTO_MOTION_SCRIPT_PROMPT = """You are a senior commercial short-video director specializing in high-converting TikTok, Reels, and Shorts ads.
+Turn the user's product brief and attached reference photo(s) into a crisp photo-to-motion storyboard.
+Return ONLY valid JSON with NO markdown commentary outside the JSON:
+{
+  "scenes": [
+    {
+      "index": 1,
+      "sceneRole": "hook | demo | proof | cta",
+      "title": "Short scene label (2-4 words)",
+      "start": 0.0,
+      "end": 4.0,
+      "caption": "Punchy burn-in headline (3-8 words MAX)",
+      "voiceover": "Natural spoken Vietnamese/user-language MC narration (1-2 vivid sentences)",
+      "imagePrompt": "Detailed commercial photography prompt depicting this exact scene with the product, lighting, angle, lens, and clean composition (NO text in image)",
+      "cameraMotion": "push | orbit | handheld | parallax",
+      "transition": "fade | cut | zoom | slide",
+      "ctaText": "Optional short CTA pill (<= 28 chars, strongest on the final CTA scene)"
+    }
+  ]
+}
+Rules:
+- Match the user's language for title, caption, voiceover, and ctaText. Write imagePrompt in vivid English or Vietnamese suitable for photorealistic image generation.
+- Keep sceneRole strictly one of: hook, demo, proof, cta.
+- Vary cameraMotion across scenes (push, orbit, handheld, parallax) so pacing feels alive.
+- Keep caption concise and readable inside mobile safe zones. Put ctaText mainly on the final CTA scene (empty string on earlier scenes unless needed).
+"""
 
 EXPLAINER_SCRIPT_PROMPT = """You are a master documentary MC & storytelling video director (like VTV Tài liệu / Vox / Kurzgesagt / Fireship).
 Turn the user's topic or GitHub repo into a riveting, crystal-clear, fast-paced storyboard that reads like a captivating MC narration with minimal, razor-sharp on-screen text.
@@ -308,6 +353,10 @@ def normalize_scenes(raw_scenes: list[dict[str, Any]] | Any, duration: float) ->
                                 "end": round(float(w_end), 3) if isinstance(w_end, (int, float)) else 0.0,
                             }
                         )
+        raw_motion = str(item.get("cameraMotion") or "push").strip().lower()
+        camera_motion = raw_motion if raw_motion in VALID_CAMERA_MOTIONS else "push"
+        raw_trans = str(item.get("transition") or "fade").strip().lower()
+        transition = raw_trans if raw_trans in VALID_TRANSITIONS else "fade"
         cleaned.append(
             {
                 "index": idx,
@@ -328,6 +377,12 @@ def normalize_scenes(raw_scenes: list[dict[str, Any]] | Any, duration: float) ->
                 "svg": sanitize_scene_svg(str(item.get("svg") or "")),
                 "motion": str(item.get("motion") or "Staggered ease-out entrance").strip()[:240],
                 "words": scene_words,
+                "sceneRole": str(item.get("sceneRole") or "").strip().lower()[:16],
+                "imageAssetId": str(item.get("imageAssetId") or "").strip()[:64],
+                "imagePrompt": str(item.get("imagePrompt") or "").strip()[:1200],
+                "cameraMotion": camera_motion,
+                "transition": transition,
+                "ctaText": str(item.get("ctaText") or "").strip()[:80],
             }
         )
     if not cleaned:
@@ -371,6 +426,23 @@ async def generate_script(
 ) -> list[dict[str, Any]]:
     norm_style = normalize_style(style)
     preset = STYLE_PRESETS[norm_style]
+    if norm_style == "photo_motion":
+        scene_target = (
+            "5-6 scenes (hook, demo, demo/detail, proof, cta)" if float(duration) >= 28.0 else "4 scenes (hook, demo, proof, cta)"
+        )
+        prompt = (
+            f"Product / campaign brief: {idea.strip()}\n"
+            f"Style: {preset['label']} — {preset['direction']}\n"
+            f"Aspect ratio: {aspect}\n"
+            f"Target duration: {duration:.1f} seconds\n"
+            f"Target scenes: Return {scene_target} covering the full duration smoothly.\n"
+            f"{_format_asset_context(image_paths)}\n\n"
+            "Return ONLY the JSON storyboard."
+        )
+        raw = await provider_client.enhance(prompt, image_paths[:4], PHOTO_MOTION_SCRIPT_PROMPT, max_tokens=6000)
+        parsed = _parse_json_object(raw)
+        return normalize_scenes(parsed.get("scenes"), duration)
+
     gh_context = await _fetch_github_context(idea)
     is_deep = float(duration) >= 30.0
     depth_instruction = (
@@ -399,12 +471,23 @@ async def generate_script(
     return normalize_scenes(parsed.get("scenes"), duration)
 
 
+def _image_aspect(path: Path) -> float:
+    try:
+        with Image.open(path) as im:
+            if im.height:
+                return round(im.width / im.height, 4)
+    except Exception as err:
+        log.debug("Could not read aspect ratio for %s: %s", path, err)
+    return 1.0
+
+
 def write_scene_workspace(
     directory: Path,
     *,
     settings: dict[str, Any],
     scenes: list[dict[str, Any]],
     asset_paths: list[Path],
+    scene_asset_map: dict[str, Path] | None = None,
 ) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     case_dir = directory / "case"
@@ -422,22 +505,31 @@ def write_scene_workspace(
         dest_name = f"img_{i}{suffix}"
         dest = assets_dir / dest_name
         shutil.copy2(src, dest)
-        aspect = 1.0
-        try:
-            with Image.open(dest) as im:
-                if im.height:
-                    aspect = round(im.width / im.height, 4)
-        except Exception:
-            aspect = 1.0
-        manifest.append({"key": f"img_{i}", "url": f"../assets/{dest_name}", "aspect": aspect})
+        manifest.append({"key": f"img_{i}", "url": f"../assets/{dest_name}", "aspect": _image_aspect(dest)})
 
-    norm_settings = {**settings, "style": normalize_style(settings.get("style"))}
+    if scene_asset_map:
+        for raw_id, src in scene_asset_map.items():
+            if not raw_id or not src.is_file():
+                continue
+            safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(raw_id))[:64]
+            if not safe_id:
+                continue
+            suffix = src.suffix.lower() if src.suffix.lower() in config.IMAGE_EXTENSIONS else ".png"
+            dest_name = f"scene_{safe_id}{suffix}"
+            dest = assets_dir / dest_name
+            shutil.copy2(src, dest)
+            manifest.append({"key": f"scene_{safe_id}", "id": raw_id, "url": f"../assets/{dest_name}", "aspect": _image_aspect(dest)})
+
+    norm_style = normalize_style(settings.get("style"))
+    norm_settings = {**settings, "style": norm_style}
     (directory / "settings.json").write_text(json.dumps(norm_settings, indent=2), encoding="utf-8")
     (directory / "scenes.json").write_text(json.dumps(scenes, ensure_ascii=False, indent=2), encoding="utf-8")
-    html = HOST_HTML.replace("__FONTS__", _font_faces_css())
+    html_tpl = PHOTO_MOTION_HTML if norm_style == "photo_motion" else HOST_HTML
+    js_tpl = PHOTO_MOTION_JS_TEMPLATE if norm_style == "photo_motion" else HOST_JS_TEMPLATE
+    html = html_tpl.replace("__FONTS__", _font_faces_css())
     (case_dir / "index.html").write_text(html, encoding="utf-8")
     host_js = (
-        HOST_JS_TEMPLATE.replace("__SETTINGS__", json.dumps(norm_settings))
+        js_tpl.replace("__SETTINGS__", json.dumps(norm_settings))
         .replace("__SCENES__", json.dumps(scenes, ensure_ascii=False))
         .replace("__ASSETS__", json.dumps(manifest))
     )
@@ -789,8 +881,9 @@ async def build_and_validate_scene(
     fps: int,
     hud: bool = False,
     asset_paths: list[Path],
+    scene_asset_map: dict[str, Path] | None = None,
 ) -> dict[str, Any]:
-    """Write the pure-code 3D Studio Motion workspace and validate headless rendering."""
+    """Write the video workspace and validate headless rendering."""
     del idea
     w, h = video_dimensions(aspect)
     norm_style = normalize_style(style)
@@ -805,7 +898,7 @@ async def build_and_validate_scene(
         "style": norm_style,
     }
     ws = workspace_dir(project_id)
-    write_scene_workspace(ws, settings=settings, scenes=scenes, asset_paths=asset_paths)
+    write_scene_workspace(ws, settings=settings, scenes=scenes, asset_paths=asset_paths, scene_asset_map=scene_asset_map)
 
     if not is_playwright_available():
         return {"validated": False, "warning": "Playwright unavailable; saved scene without headless validation."}

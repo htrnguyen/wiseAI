@@ -1108,10 +1108,23 @@ async def delete_run(run_id: str) -> Response:
 
 
 # ---------- 3D video studio ----------
-Video3DAspect = Literal["9:16", "1:1", "16:9", "4:5"]
-Video3DStyle = Literal["editorial"]
+Video3DAspect = Literal["9:16", "3:4", "4:5", "1:1", "4:3", "16:9"]
+Video3DStyle = Literal["editorial", "photo_motion"]
 Video3DBgm = Literal["upbeat", "ambient", "custom", "none"]
 _video3d_tasks: dict[str, asyncio.Task[None]] = {}
+
+
+class SceneImageBody(BaseModel):
+    prompt: str | None = Field(default=None, max_length=2000)
+    assetId: str | None = Field(default=None, max_length=120)
+    size: Literal["1k", "2k"] = "1k"
+    quality: Quality = "standard"
+
+
+class BatchSceneImagesBody(BaseModel):
+    onlyMissing: bool = True
+    size: Literal["1k", "2k"] = "1k"
+    quality: Quality = "standard"
 
 
 class Video3DCreateBody(BaseModel):
@@ -1161,10 +1174,30 @@ def _require_video3d(project_id: str) -> dict[str, Any]:
     return row
 
 
+def _video3d_scene_asset_map(scenes: list[dict[str, Any]]) -> dict[str, Path]:
+    scene_ids = list({str(sc.get("imageAssetId") or "").strip() for sc in scenes if sc.get("imageAssetId")})
+    if not scene_ids:
+        return {}
+    found = db.assets_by_ids(scene_ids)
+    return {aid: Path(found[aid]["path"]) for aid in scene_ids if aid in found and Path(found[aid]["path"]).is_file()}
+
+
 def _video3d_json(row: dict[str, Any]) -> dict[str, Any]:
     asset_ids = [aid for aid in row.get("assets") or [] if isinstance(aid, str)]
-    found = db.assets_by_ids(asset_ids)
+    raw_scenes = list(row.get("script") or [])
+    scene_asset_ids = [str(sc.get("imageAssetId") or "").strip() for sc in raw_scenes if sc.get("imageAssetId")]
+    found = db.assets_by_ids(list(dict.fromkeys([*asset_ids, *scene_asset_ids])))
     asset_list = [asset_json(found[aid]) for aid in asset_ids if aid in found and Path(found[aid]["path"]).is_file()]
+    enriched_scenes: list[dict[str, Any]] = []
+    for sc in raw_scenes:
+        if not isinstance(sc, dict):
+            continue
+        aid = str(sc.get("imageAssetId") or "").strip()
+        if aid and aid in found and Path(found[aid]["path"]).is_file():
+            asset_path = found[aid]["path"]
+            enriched_scenes.append({**sc, "imageUrl": files.file_url(asset_path), "imageThumbUrl": files.thumb_url(asset_path)})
+        else:
+            enriched_scenes.append(dict(sc))
     video_path = row.get("video_path")
     thumb_path = row.get("thumb_path")
     sheet_path = row.get("sheet_path")
@@ -1178,7 +1211,7 @@ def _video3d_json(row: dict[str, Any]) -> dict[str, Any]:
         "duration": row["duration"],
         "fps": row["fps"],
         "assets": asset_list,
-        "script": row.get("script") or [],
+        "script": enriched_scenes,
         "audioAsset": row.get("audio_asset"),
         "voice": tts.normalize_voice(row.get("voice")),
         "voiceRate": row.get("voice_rate") or "+6%",
@@ -1365,6 +1398,124 @@ async def video3d_upload_audio(project_id: str, file: Annotated[UploadFile, File
     return _video3d_json(updated)
 
 
+async def _generate_single_scene_image(
+    row: dict[str, Any],
+    scenes: list[dict[str, Any]],
+    pos: int,
+    *,
+    prompt_override: str | None = None,
+    size: Literal["1k", "2k"] = "1k",
+    quality: Quality = "standard",
+) -> list[dict[str, Any]]:
+    scene = dict(scenes[pos])
+    prompt_text = (
+        str(prompt_override).strip()
+        if prompt_override and prompt_override.strip()
+        else str(scene.get("imagePrompt") or scene.get("visual") or row.get("idea") or "").strip()
+    )
+    if not prompt_text:
+        raise HTTPException(400, "Nhập prompt ảnh phân cảnh trước khi tạo ảnh")
+    ref_paths = _video3d_asset_paths(row)
+    ref_labels = [f"PRODUCT {i + 1}" for i in range(len(ref_paths))]
+    try:
+        generated = await provider_client.generate(
+            prompt=prompt_text,
+            image_paths=ref_paths,
+            image_labels=ref_labels,
+            aspect=str(row.get("aspect") or "9:16"),
+            size=size,
+            quality=quality,
+            count=1,
+            transparent=False,
+        )
+    except ProviderError as err:
+        raise HTTPException(400, str(err)) from err
+    if not generated:
+        raise HTTPException(400, "Provider không trả về ảnh")
+    folder = Path(row.get("folder") or default_folder())
+    stem = re.sub(r"[\W_]+", "-", f"{row.get('name') or 'video'}-s{scene.get('index', pos + 1)}".lower()).strip("-")[:48] or "scene"
+    filename = f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}.png"
+    meta = {
+        "kind": "generate",
+        "prompt": prompt_text,
+        "aspect": row.get("aspect") or "9:16",
+        "size": size,
+        "quality": quality,
+        "projectId": row["id"],
+        "sceneIndex": scene.get("index", pos + 1),
+        "createdAt": time.time(),
+    }
+    target, width, height, alpha = await asyncio.to_thread(files.save_result, generated[0], folder, filename, meta, False)
+    asset = db.insert_asset(str(target), "generated", width, height, alpha, {**meta, "width": width, "height": height})
+    db.upsert_folder(str(folder), folder.name, touch=True)
+    broker.publish("folder", {"path": str(folder)})
+    scene["imageAssetId"] = asset["id"]
+    if prompt_override and prompt_override.strip():
+        scene["imagePrompt"] = prompt_override.strip()
+    next_scenes = list(scenes)
+    next_scenes[pos] = scene
+    return next_scenes
+
+
+@router.post("/video3d/{project_id}/scenes/{scene_index}/image")
+async def video3d_scene_image(project_id: str, scene_index: int, body: SceneImageBody | None = None) -> dict[str, Any]:
+    row = _require_video3d(project_id)
+    scenes = [dict(sc) for sc in (row.get("script") or []) if isinstance(sc, dict)]
+    if not scenes:
+        raise HTTPException(400, "Dự án chưa có phân cảnh nào")
+    pos = next((i for i, sc in enumerate(scenes) if int(sc.get("index") or (i + 1)) == scene_index), None)
+    if pos is None:
+        raise HTTPException(404, f"Không tìm thấy phân cảnh số {scene_index}")
+    req = body or SceneImageBody()
+    if req.assetId is not None:
+        asset = require_asset(req.assetId)
+        scenes[pos]["imageAssetId"] = asset["id"]
+        if req.prompt is not None and req.prompt.strip():
+            scenes[pos]["imagePrompt"] = req.prompt.strip()
+        updated = _require_updated(db.update_video3d(project_id, script=scenes), "Video project")
+        payload = _video3d_json(updated)
+        broker.publish("video3d", payload)
+        return payload
+
+    next_scenes = await _generate_single_scene_image(
+        row,
+        scenes,
+        pos,
+        prompt_override=req.prompt,
+        size=req.size,
+        quality=req.quality,
+    )
+    updated = _require_updated(db.update_video3d(project_id, script=next_scenes), "Video project")
+    payload = _video3d_json(updated)
+    broker.publish("video3d", payload)
+    return payload
+
+
+@router.post("/video3d/{project_id}/scene-images")
+async def video3d_scene_images_batch(project_id: str, body: BatchSceneImagesBody | None = None) -> dict[str, Any]:
+    row = _require_video3d(project_id)
+    scenes = [dict(sc) for sc in (row.get("script") or []) if isinstance(sc, dict)]
+    if not scenes:
+        raise HTTPException(400, "Dự án chưa có phân cảnh nào")
+    req = body or BatchSceneImagesBody()
+    existing_map = _video3d_scene_asset_map(scenes)
+    current_scenes = scenes
+    for pos, sc in enumerate(scenes):
+        aid = str(sc.get("imageAssetId") or "").strip()
+        if req.onlyMissing and aid and aid in existing_map:
+            continue
+        current_scenes = await _generate_single_scene_image(
+            row,
+            current_scenes,
+            pos,
+            size=req.size,
+            quality=req.quality,
+        )
+        updated_step = _require_updated(db.update_video3d(project_id, script=current_scenes), "Video project")
+        broker.publish("video3d", _video3d_json(updated_step))
+    return _video3d_json(_require_video3d(project_id))
+
+
 @router.post("/video3d/{project_id}/generate")
 async def video3d_generate_scene(project_id: str) -> dict[str, Any]:
     row = _require_video3d(project_id)
@@ -1386,6 +1537,7 @@ async def video3d_generate_scene(project_id: str) -> dict[str, Any]:
             fps=int(row["fps"]),
             hud=bool(row.get("hud", False)),
             asset_paths=_video3d_asset_paths(row),
+            scene_asset_map=_video3d_scene_asset_map(scenes),
         )
     except (ProviderError, ValueError, RuntimeError) as err:
         db.update_video3d(project_id, status="failed", error=str(err))
@@ -1452,6 +1604,7 @@ async def _run_video3d_render(project_id: str, *, reuse_voice_path: Path | None 
                 },
                 scenes=scenes,
                 asset_paths=_video3d_asset_paths(row),
+                scene_asset_map=_video3d_scene_asset_map(scenes),
             )
             db.update_video3d(project_id, progress=0.14)
         elif voice != "none" and scenes and tts.is_tts_available():
@@ -1481,6 +1634,7 @@ async def _run_video3d_render(project_id: str, *, reuse_voice_path: Path | None 
                 },
                 scenes=scenes,
                 asset_paths=_video3d_asset_paths(row),
+                scene_asset_map=_video3d_scene_asset_map(scenes),
             )
             db.update_video3d(project_id, script=scenes, duration=duration, progress=0.14)
 
@@ -1556,9 +1710,9 @@ async def _run_video3d_render(project_id: str, *, reuse_voice_path: Path | None 
 @router.post("/video3d/{project_id}/render")
 async def video3d_render(project_id: str) -> dict[str, Any]:
     row = _require_video3d(project_id)
-    ws_scene = video3d.workspace_dir(project_id) / "case" / "scene.js"
-    if not ws_scene.is_file():
-        raise HTTPException(400, "Build the 3D scene before rendering MP4")
+    case_dir = video3d.workspace_dir(project_id) / "case"
+    if not (case_dir / "host.js").is_file() or not (case_dir / "index.html").is_file():
+        raise HTTPException(400, "Build the video scene before rendering MP4")
     if not video3d.is_playwright_available() or not video3d.is_ffmpeg_available():
         raise HTTPException(400, "MP4 rendering requires Playwright Chromium and FFmpeg in the container")
     existing = _video3d_tasks.get(project_id)

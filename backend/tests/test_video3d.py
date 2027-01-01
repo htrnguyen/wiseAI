@@ -59,10 +59,50 @@ class Video3DEngineTests(unittest.TestCase):
 
     def test_normalize_style_maps_legacy_and_hybrid(self) -> None:
         self.assertEqual(video3d.DEFAULT_STYLE, "editorial")
+        self.assertEqual(video3d.normalize_style("photo_motion"), "photo_motion")
         self.assertEqual(video3d.normalize_style("stickman_light"), "editorial")
         self.assertEqual(video3d.normalize_style("unknown"), "editorial")
         self.assertEqual(video3d.normalize_style(None), "editorial")
         self.assertEqual(video3d.normalize_style("hybrid"), "editorial")
+
+    def test_six_aspect_dimensions_are_even_and_positive(self) -> None:
+        expected = {"9:16", "3:4", "4:5", "1:1", "4:3", "16:9"}
+        self.assertEqual(set(video3d.ASPECT_DIMENSIONS.keys()), expected)
+        for aspect, (w, h) in video3d.ASPECT_DIMENSIONS.items():
+            self.assertGreater(w, 0, msg=aspect)
+            self.assertGreater(h, 0, msg=aspect)
+            self.assertEqual(w % 2, 0, msg=aspect)
+            self.assertEqual(h % 2, 0, msg=aspect)
+
+    def test_write_photo_motion_workspace_with_scene_assets(self) -> None:
+        img = self._make_png("hero.png", (360, 480))
+        ws = video3d.workspace_dir("pm1")
+        video3d.write_scene_workspace(
+            ws,
+            settings={"width": 720, "height": 960, "fps": 30, "frames": 120, "style": "photo_motion", "hud": True},
+            scenes=[
+                {
+                    "index": 1,
+                    "sceneRole": "hook",
+                    "title": "Mở đầu",
+                    "start": 0,
+                    "end": 4,
+                    "caption": "Gọn nhẹ từng đường nét",
+                    "cameraMotion": "parallax",
+                    "transition": "fade",
+                    "ctaText": "Xem ngay",
+                    "imageAssetId": "asset_hero_1",
+                }
+            ],
+            asset_paths=[img],
+            scene_asset_map={"asset_hero_1": img},
+        )
+        html = (ws / "case" / "index.html").read_text(encoding="utf-8")
+        host_js = (ws / "case" / "host.js").read_text(encoding="utf-8")
+        self.assertEqual(html.count("<canvas"), 1)
+        self.assertIn("assetsReady", host_js)
+        self.assertIn('"id": "asset_hero_1"', host_js)
+        self.assertTrue((ws / "assets" / "scene_asset_hero_1.png").is_file())
 
     def test_write_scene_workspace_copies_assets_and_manifest(self) -> None:
         img = self._make_png("product.png", (300, 150))
@@ -160,7 +200,7 @@ class Video3DEngineTests(unittest.TestCase):
             self.assertEqual(presets.status_code, 200)
             preset_body = presets.json()
             preset_ids = [p["id"] for p in preset_body["presets"]]
-            self.assertEqual(preset_ids, ["editorial"])
+            self.assertEqual(preset_ids, ["editorial", "photo_motion"])
             self.assertNotIn("ttsConfig", preset_body)
             self.assertEqual(preset_body["voices"][0]["id"], "korva:hoang_nam")
             self.assertEqual(len(preset_body["voices"]), 11)
@@ -509,6 +549,88 @@ class Video3DEngineTests(unittest.TestCase):
 
         pcm = korva_worker.encode_pcm16([-2.0, -1.0, 0.0, 1.0, 2.0, float("nan")])
         self.assertEqual(len(pcm), 12)
+
+    def test_photo_motion_scene_image_routes_and_render_check(self) -> None:
+        img_path = self._make_png("prod.png", (300, 400))
+        img_bytes = img_path.read_bytes()
+        with TestClient(main.app, base_url="http://127.0.0.1:8989") as client:
+            asset_row = db.insert_asset(str(img_path), "upload", 300, 400, False, {"name": "prod.png"})
+            created = client.post(
+                "/api/video3d",
+                json={
+                    "name": "Photo Motion Test",
+                    "idea": "Review bình giữ nhiệt",
+                    "style": "photo_motion",
+                    "aspect": "3:4",
+                    "duration": 12.0,
+                    "assets": [asset_row["id"]],
+                },
+            )
+            self.assertEqual(created.status_code, 201)
+            pid = created.json()["id"]
+            self.assertEqual(created.json()["style"], "photo_motion")
+            self.assertEqual(created.json()["aspect"], "3:4")
+
+            patched = client.patch(
+                f"/api/video3d/{pid}",
+                json={
+                    "script": [
+                        {
+                            "index": 1,
+                            "sceneRole": "hook",
+                            "title": "Hook",
+                            "start": 0.0,
+                            "end": 6.0,
+                            "caption": "Giữ nhiệt 24h",
+                            "imagePrompt": "minimalist insulated bottle on wooden desk",
+                            "cameraMotion": "push",
+                            "transition": "fade",
+                        },
+                        {
+                            "index": 2,
+                            "sceneRole": "cta",
+                            "title": "CTA",
+                            "start": 6.0,
+                            "end": 12.0,
+                            "caption": "Ưu đãi hôm nay",
+                            "imagePrompt": "close-up lid detail soft light",
+                            "cameraMotion": "orbit",
+                            "transition": "zoom",
+                            "ctaText": "Mua ngay",
+                        },
+                    ]
+                },
+            )
+            self.assertEqual(patched.status_code, 200)
+
+            # Direct assign existing product photo at $0.
+            assigned = client.post(f"/api/video3d/{pid}/scenes/1/image", json={"assetId": asset_row["id"]})
+            self.assertEqual(assigned.status_code, 200)
+            self.assertEqual(assigned.json()["script"][0]["imageAssetId"], asset_row["id"])
+            self.assertTrue(assigned.json()["script"][0]["imageUrl"].startswith("/api/file?"))
+
+            # Batch generate only missing scene images (scene 1 kept, scene 2 generated).
+            with (
+                patch("app.api.provider_client.generate", new=AsyncMock(return_value=[img_bytes])) as gen_mock,
+                patch("app.api.files.save_result", return_value=(img_path, 300, 400, False)),
+            ):
+                batch = client.post(f"/api/video3d/{pid}/scene-images", json={"onlyMissing": True, "size": "1k", "quality": "standard"})
+            self.assertEqual(batch.status_code, 200)
+            self.assertEqual(gen_mock.await_count, 1)
+            self.assertTrue(batch.json()["script"][1]["imageAssetId"])
+
+            # Building scene writes case/index.html + case/host.js, and /render passes the host.js check.
+            with patch.object(video3d, "is_playwright_available", return_value=False):
+                built = client.post(f"/api/video3d/{pid}/generate")
+            self.assertEqual(built.status_code, 200)
+
+            with (
+                patch.object(video3d, "is_playwright_available", return_value=False),
+                patch.object(video3d, "is_ffmpeg_available", return_value=False),
+            ):
+                render_resp = client.post(f"/api/video3d/{pid}/render")
+            self.assertEqual(render_resp.status_code, 400)
+            self.assertIn("Playwright Chromium", render_resp.json()["error"])
 
 
 if __name__ == "__main__":
