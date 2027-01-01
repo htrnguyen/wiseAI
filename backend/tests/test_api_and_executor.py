@@ -4,6 +4,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -80,6 +81,19 @@ class ApiAndExecutorTests(unittest.TestCase):
                 models_res = client.post("/api/provider/models", json={})
             self.assertEqual(models_res.status_code, 200)
             self.assertEqual(models_res.json()["imageModels"], ["demo/image"])
+
+    def test_social_copy_endpoint_validation_and_mocked_llm(self) -> None:
+        with TestClient(app, base_url="http://127.0.0.1:8989") as client:
+            bad = client.post("/api/social-copy", json={"prompt": "   ", "platform": "facebook"})
+            self.assertEqual(bad.status_code, 400)
+
+            with patch("app.api.provider_client.enhance", new=AsyncMock(return_value="```\nÁo thun gọn nhẹ mặc cả ngày.\n```")):
+                ok = client.post(
+                    "/api/social-copy",
+                    json={"prompt": "Áo thun cotton trắng studio", "platform": "threads"},
+                )
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(ok.json()["caption"], "Áo thun gọn nhẹ mặc cả ngày.")
 
     def test_create_and_workflow_crud_with_mocked_provider(self) -> None:
         fake_png = _png_bytes()
@@ -525,6 +539,71 @@ class ApiAndExecutorTests(unittest.TestCase):
             sys_inst = mock_enhance.await_args.args[2]
             self.assertIn("1,200–2,000 characters", sys_inst)
             self.assertEqual(mock_enhance.await_args.kwargs.get("max_tokens"), 4400)
+
+    def test_create_multi_turn_chat_edit_thread_and_summary(self) -> None:
+        fake_png = _png_bytes((15, 160, 120))
+        edited_png = _png_bytes((220, 90, 40))
+        calls: list[dict[str, Any]] = []
+
+        async def _capture_generate(**kwargs):
+            calls.append(dict(kwargs))
+            return [fake_png if len(calls) == 1 else edited_png]
+
+        with TestClient(app, base_url="http://127.0.0.1:8989") as client:
+            with patch("app.executor.provider_client.generate", new=_capture_generate):
+                r1 = client.post("/api/create", json={"prompt": "Minimal sneaker photo on stone"})
+                self.assertEqual(r1.status_code, 200)
+                body1 = r1.json()
+                run1_id = body1["runId"]
+                thread_id = body1["threadId"]
+                self.assertTrue(thread_id)
+                d1 = {}
+                for _ in range(100):
+                    d1 = client.get(f"/api/runs/{run1_id}").json()
+                    if d1["status"] in ("done", "failed"):
+                        break
+                    time.sleep(0.02)
+                self.assertEqual(d1["status"], "done", msg=d1.get("error"))
+                out1_id = d1["outputs"][0]["id"]
+
+                # Upload an extra reference image and ensure editFromAssetId stays first (in1) without duplicates.
+                extra = client.post(
+                    "/api/assets/upload",
+                    files=[("files", ("ref.png", _png_bytes((80, 80, 220)), "image/png"))],
+                ).json()[0]
+
+                r2 = client.post(
+                    "/api/create",
+                    json={
+                        "prompt": "Fix the shoelace and warm the lighting",
+                        "images": [out1_id, extra["id"]],
+                        "threadId": thread_id,
+                        "parentRunId": run1_id,
+                        "editFromAssetId": out1_id,
+                    },
+                )
+                self.assertEqual(r2.status_code, 200)
+                body2 = r2.json()
+                run2_id = body2["runId"]
+                self.assertEqual(body2["threadId"], thread_id)
+                d2 = {}
+                for _ in range(100):
+                    d2 = client.get(f"/api/runs/{run2_id}").json()
+                    if d2["status"] in ("done", "failed"):
+                        break
+                    time.sleep(0.02)
+                self.assertEqual(d2["status"], "done", msg=d2.get("error"))
+
+                runs_list = client.get("/api/runs?limit=10").json()
+                s2 = next(x for x in runs_list if x["id"] == run2_id)
+                self.assertEqual(s2["threadId"], thread_id)
+                self.assertEqual(s2["parentRunId"], run1_id)
+                self.assertEqual(s2["editFromAssetId"], out1_id)
+                self.assertEqual(s2["userMessage"], "Fix the shoelace and warm the lighting")
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[1]["image_labels"][0], "CURRENT IMAGE")
+                self.assertIn("Edit CURRENT IMAGE (Image 1)", str(calls[1]["prompt"]))
+                self.assertEqual(len(calls[1]["image_paths"]), 2)
 
 
 if __name__ == "__main__":

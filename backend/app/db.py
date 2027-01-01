@@ -45,6 +45,24 @@ CREATE TABLE IF NOT EXISTS video3d_projects (
   progress REAL NOT NULL DEFAULT 0.0, error TEXT,
   video_path TEXT, thumb_path TEXT, sheet_path TEXT, folder TEXT, group_id TEXT,
   created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS prompt_sources (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
+  config_json TEXT NOT NULL DEFAULT '{}', enabled INTEGER NOT NULL DEFAULT 1,
+  last_synced_at REAL, last_error TEXT, item_count INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS prompt_templates (
+  id TEXT PRIMARY KEY, source_id TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL,
+  negative TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'general',
+  tags_json TEXT NOT NULL DEFAULT '[]', aspect TEXT NOT NULL DEFAULT 'auto',
+  preview_url TEXT NOT NULL DEFAULT '', model_hint TEXT NOT NULL DEFAULT '',
+  media_type TEXT NOT NULL DEFAULT 'image', media_url TEXT NOT NULL DEFAULT '',
+  topic TEXT NOT NULL DEFAULT '', external_url TEXT NOT NULL DEFAULT '',
+  favorite INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS prompt_templates_source ON prompt_templates(source_id, favorite, updated_at DESC);
+CREATE TABLE IF NOT EXISTS thread_captions (
+  thread_id TEXT PRIMARY KEY, platform TEXT NOT NULL DEFAULT 'facebook',
+  tone TEXT NOT NULL DEFAULT 'tự nhiên', length TEXT NOT NULL DEFAULT 'medium',
+  goal TEXT NOT NULL DEFAULT '', caption TEXT NOT NULL DEFAULT '',
+  variants_json TEXT NOT NULL DEFAULT '[]', updated_at REAL NOT NULL);
 """
 
 _conn: sqlite3.Connection | None = None
@@ -84,6 +102,18 @@ def init() -> None:
     ):
         if col not in v3d_columns:
             _conn.execute(f"ALTER TABLE video3d_projects ADD COLUMN {col} {ddl}")
+    pt_columns = {row["name"] for row in _conn.execute("PRAGMA table_info(prompt_templates)")}
+    for col, ddl in (
+        ("media_type", "TEXT NOT NULL DEFAULT 'image'"),
+        ("media_url", "TEXT NOT NULL DEFAULT ''"),
+        ("topic", "TEXT NOT NULL DEFAULT ''"),
+        ("external_url", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if col not in pt_columns:
+            _conn.execute(f"ALTER TABLE prompt_templates ADD COLUMN {col} {ddl}")
+    _conn.execute(
+        "CREATE INDEX IF NOT EXISTS prompt_templates_visual ON prompt_templates(media_type, category, topic, favorite, updated_at DESC)"
+    )
 
 
 def execute(sql: str, params: tuple | dict = ()) -> sqlite3.Cursor:

@@ -356,6 +356,9 @@ class Executor:
             ),
             None,
         )
+        gen_data = (nodes.get("gen") or {}).get("data") or {}
+        is_create = run["kind"] == "create"
+        raw_user_msg = str(gen_data.get("userMessage") or gen_data.get("prompt") or run["name"]).strip()
         return {
             "id": run["id"],
             "kind": run["kind"],
@@ -372,6 +375,10 @@ class Executor:
             "thumbs": [output["thumb"] for output in reversed(outputs[-4:])],
             "outputs": outputs,
             "current": current,
+            "threadId": (str(gen_data.get("threadId") or "").strip() or run["id"]) if is_create else None,
+            "parentRunId": gen_data.get("parentRunId") if is_create else None,
+            "editFromAssetId": gen_data.get("editFromAssetId") if is_create else None,
+            "userMessage": raw_user_msg[:1000] if is_create else None,
         }
 
     def detail(self, run: dict) -> dict:
@@ -773,6 +780,16 @@ class Executor:
             avoid = str(data.get("avoid") or (data.get("advanced") or {}).get("negative") or "").strip()
             if data.get("autoImprove"):
                 prompt = await self.enhance(prompt, input_paths)
+            if data.get("editMode") and input_paths:
+                if data.get("smartEdit"):
+                    prompt = await self.enhance(prompt, input_paths)
+                ref_labels = ["CURRENT IMAGE", *ref_labels[1:]] if ref_labels else ["CURRENT IMAGE"]
+                prompt = (
+                    "Edit CURRENT IMAGE (Image 1) according to the user's instruction below. "
+                    "Preserve the existing composition, subject identity, pose, lighting, typography, and all untouched details "
+                    "unless explicitly asked to change them.\n\n"
+                    f"Requested edit:\n{prompt}"
+                )
 
         cfg = load_provider_config()
         model_used = cfg.image_edit_model or cfg.image_model if input_paths else cfg.image_model

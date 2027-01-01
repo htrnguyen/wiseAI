@@ -15,6 +15,7 @@ interface LiveState {
   previews: Record<string, string>;
   folderVersion: Record<string, number>;
   video3d: Record<string, Partial<Video3DProject>>;
+  promptsVersion: number;
   setRuns: (runs: RunSummary[]) => void;
   setProviderModalOpen: (open: boolean) => void;
   openProviderModal: (tab?: EndpointKind) => void;
@@ -30,6 +31,7 @@ export const useLive = create<LiveState>((set) => ({
   previews: {},
   folderVersion: {},
   video3d: {},
+  promptsVersion: 0,
   setRuns: (list) => set({ runs: Object.fromEntries(list.map((r) => [r.id, r])) }),
   setProviderModalOpen: (open) => set({ providerModalOpen: open }),
   openProviderModal: (tab = "llm") => set({ providerModalOpen: true, providerModalTab: tab }),
@@ -94,6 +96,13 @@ export function startEvents() {
       video3d: { ...s.video3d, [patch.id]: { ...s.video3d[patch.id], ...patch } },
     }));
   });
+  source.addEventListener("prompts", () => {
+    useLive.setState((s) => ({ promptsVersion: s.promptsVersion + 1 }));
+  });
+}
+
+export function usePromptsVersion(): number {
+  return useLive((s) => s.promptsVersion);
 }
 
 export function useVideo3DLive(projectId: string | undefined): Partial<Video3DProject> | undefined {

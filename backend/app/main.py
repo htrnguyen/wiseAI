@@ -13,9 +13,10 @@ from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import config, db, files
+from . import config, db, files, prompt_hub
 from .api import router
 from .executor import GraphError, executor
+from .mcp_server import mcp_router
 from .provider import ProviderError, provider_client
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -80,6 +81,7 @@ async def lifespan(_: FastAPI):
     for folder in (config.UPLOADS_DIR, config.THUMBS_DIR):
         folder.mkdir(parents=True, exist_ok=True)
     db.init()
+    prompt_hub.ensure_defaults()
     files.purge_trash()
     config.DEFAULT_FOLDER.mkdir(parents=True, exist_ok=True)
     if db.get_setting("defaultFolder") is None:
@@ -89,9 +91,11 @@ async def lifespan(_: FastAPI):
     executor.recover()
     db.recover_video3d()
     await provider_client.start()
+    prompt_hub.start_scheduler()
     try:
         yield
     finally:
+        await prompt_hub.stop_scheduler()
         await provider_client.stop()
 
 
@@ -129,6 +133,7 @@ async def unexpected_error(_: Request, exc: Exception) -> JSONResponse:
 
 
 app.include_router(router)
+app.include_router(mcp_router)
 
 
 @app.get("/{path:path}", include_in_schema=False)

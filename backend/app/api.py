@@ -13,7 +13,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import config, db, files, starters, tts, video3d
+from . import config, db, files, prompt_hub, starters, tts, video3d
 from .events import broker
 from .executor import GraphError, asset_json, executor
 from .provider import ProviderError, ProviderMode, provider_client, save_provider_config
@@ -39,6 +39,10 @@ class CreateBody(GenerateSettings):
     prompt: str = Field(min_length=1, max_length=32000)
     images: list[str] = Field(default_factory=list)
     folder: str | None = None
+    threadId: str | None = Field(None, max_length=64)
+    parentRunId: str | None = Field(None, max_length=64)
+    editFromAssetId: str | None = Field(None, max_length=64)
+    smartEdit: bool = False
 
 
 class RemoveBackgroundBody(BaseModel):
@@ -50,6 +54,102 @@ class RemoveBackgroundBody(BaseModel):
 class EnhanceBody(BaseModel):
     prompt: str = Field(min_length=1, max_length=32000)
     images: list[str] = Field(default_factory=list)
+
+
+SocialPlatform = Literal["facebook", "instagram", "threads"]
+SocialCopyLength = Literal["short", "medium", "long"]
+
+
+class SocialCopyBody(BaseModel):
+    prompt: str = Field(min_length=1, max_length=8000)
+    caption: str = Field("", max_length=4000)
+    platform: SocialPlatform = "facebook"
+    tone: str = Field("tự nhiên, thu hút", max_length=120)
+    length: SocialCopyLength = "medium"
+    goal: str = Field("", max_length=240)
+    variants: int = Field(1, ge=1, le=3)
+    images: list[str] = Field(default_factory=list)
+
+
+class ThreadCaptionBody(BaseModel):
+    platform: SocialPlatform = "facebook"
+    tone: str = Field("tự nhiên, thu hút", max_length=120)
+    length: SocialCopyLength = "medium"
+    goal: str = Field("", max_length=240)
+    caption: str = Field("", max_length=6000)
+    variants: list[str] = Field(default_factory=list, max_length=5)
+
+
+class PromptCreateBody(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    prompt: str = Field(min_length=1, max_length=8000)
+    negative: str = Field("", max_length=2000)
+    category: str = Field("custom", max_length=40)
+    tags: list[str] = Field(default_factory=list, max_length=10)
+    aspect: Aspect = "auto"
+    previewUrl: str = Field("", max_length=1024)
+    modelHint: str = Field("", max_length=64)
+    mediaType: Literal["image", "video"] = "image"
+    mediaUrl: str = Field("", max_length=1024)
+    topic: str = Field("", max_length=64)
+    externalUrl: str = Field("", max_length=1024)
+    favorite: bool = True
+
+
+class PromptSyncSettingsBody(BaseModel):
+    autoSync: bool | None = None
+    intervalHours: int | None = Field(None, ge=1, le=168)
+
+
+class PromptPatchBody(BaseModel):
+    title: str | None = Field(None, max_length=120)
+    prompt: str | None = Field(None, max_length=8000)
+    negative: str | None = Field(None, max_length=2000)
+    category: str | None = Field(None, max_length=40)
+    tags: list[str] | None = Field(None, max_length=10)
+    aspect: Aspect | None = None
+    favorite: bool | None = None
+
+
+class PromptSourceCreateBody(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    kind: Literal["github_json", "huggingface", "custom_json", "civitai", "mcp"]
+    url: str = Field(min_length=1, max_length=2048)
+    token: str = Field("", max_length=1024)
+    tool: str = Field("", max_length=128)
+    query: str = Field("", max_length=240)
+
+
+class PromptSourceSyncBody(BaseModel):
+    query: str = Field("", max_length=240)
+    toolName: str = Field("", max_length=128)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class McpToolsProbeBody(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+    token: str = Field("", max_length=1024)
+
+
+class PromptRemixBody(BaseModel):
+    templatePrompt: str = Field(min_length=1, max_length=8000)
+    instruction: str = Field("", max_length=2000)
+    aspect: Aspect = "auto"
+    images: list[str] = Field(default_factory=list)
+
+
+SOCIAL_COPY_SYSTEM_PROMPT = """You are a crisp social media copywriter.
+Write ready-to-post social caption(s) tailored to the requested platform, tone, length, and goal in the exact same language as the user's prompt/caption (Vietnamese if Vietnamese).
+Platform rules:
+- facebook: engaging 1-line hook, concise benefits/story in short paragraphs, natural CTA. Max 2-3 relevant hashtags at the end.
+- instagram: visual evocative tone, airy line breaks, subtle CTA, 3-5 relevant hashtags at the bottom.
+- threads: punchy conversational 1-3 short lines, authentic voice, NO hashtag spam (0-1 tag max).
+Length rules:
+- short: 1-2 crisp sentences (under 180 chars).
+- medium: balanced hook + 2 short lines + CTA (180-450 chars).
+- long: mini-story with clear benefit bullets + strong CTA (450-900 chars).
+When asked for a SINGLE caption, output ONLY the plain caption text — no fences, no quotes, no preamble.
+When asked for MULTIPLE variants, output ONLY valid JSON: {"variants": ["caption 1", "caption 2", "caption 3"]} with genuinely distinct hooks/angles."""
 
 
 class PathBody(BaseModel):
@@ -472,14 +572,25 @@ async def create(body: CreateBody) -> dict:
     prompt = body.prompt.strip()
     if not prompt:
         raise HTTPException(400, "Write a prompt first")
-    if len(body.images) > config.MAX_INPUTS:
+    thread_id = (body.threadId or "").strip() or db.new_id()
+    parent_run_id = (body.parentRunId or "").strip() or None
+    edit_asset_id = (body.editFromAssetId or "").strip() or None
+    image_ids: list[str] = []
+    if edit_asset_id:
+        base_asset = require_asset(edit_asset_id)
+        image_ids.append(base_asset["id"])
+    for aid in body.images:
+        resolved_id = require_asset(aid)["id"]
+        if resolved_id not in image_ids:
+            image_ids.append(resolved_id)
+    if len(image_ids) > config.MAX_INPUTS:
         raise HTTPException(400, f"Use at most {config.MAX_INPUTS} images")
-    inputs = [f"in{i}" for i in range(1, len(body.images) + 1)]
+    inputs = [f"in{i}" for i in range(1, len(image_ids) + 1)]
     nodes: list[dict[str, Any]] = [
-        {"id": nid, "type": "image", "position": {"x": 0, "y": i * 160}, "data": {"asset": require_asset(a)["id"]}}
-        for i, (nid, a) in enumerate(zip(inputs, body.images, strict=True))
+        {"id": nid, "type": "image", "position": {"x": 0, "y": i * 160}, "data": {"asset": aid}}
+        for i, (nid, aid) in enumerate(zip(inputs, image_ids, strict=True))
     ]
-    data = body.model_dump(exclude={"prompt", "images", "folder", "advanced"})
+    data = body.model_dump(exclude={"prompt", "images", "folder", "advanced", "threadId", "parentRunId", "editFromAssetId", "smartEdit"})
     if not data["avoid"] and isinstance(body.advanced, dict):
         data["avoid"] = str(body.advanced.get("negative") or "")
     nodes.append(
@@ -487,11 +598,24 @@ async def create(body: CreateBody) -> dict:
             "id": "gen",
             "type": "generate",
             "position": {"x": 340, "y": 0},
-            "data": {**data, "prompt": prompt, "inputs": inputs, "autoImprove": False, "folder": None},
+            "data": {
+                **data,
+                "prompt": prompt,
+                "inputs": inputs,
+                "autoImprove": False,
+                "folder": None,
+                "threadId": thread_id,
+                "parentRunId": parent_run_id,
+                "editFromAssetId": edit_asset_id,
+                "editMode": bool(edit_asset_id),
+                "smartEdit": bool(body.smartEdit and edit_asset_id),
+                "userMessage": prompt,
+            },
         }
     )
     graph = {"nodes": nodes, "edges": [{"id": f"e-{nid}", "source": nid, "target": "gen"} for nid in inputs]}
-    return start_run(graph, kind="create", name=prompt.splitlines()[0][:80], folder=run_folder(body.folder))
+    res = start_run(graph, kind="create", name=prompt.splitlines()[0][:80], folder=run_folder(body.folder))
+    return {"runId": res["runId"], "threadId": thread_id}
 
 
 @router.post("/remove-background")
@@ -514,6 +638,264 @@ async def enhance(body: EnhanceBody) -> dict:
     paths = [Path(require_asset(a)["path"]) for a in body.images[: config.MAX_INPUTS]]
     prompt = await executor.enhance(body.prompt, paths)
     return {"prompt": prompt}
+
+
+@router.post("/social-copy")
+async def social_copy(body: SocialCopyBody) -> dict[str, Any]:
+    prompt_text = body.prompt.strip()
+    if not prompt_text:
+        raise HTTPException(400, "Nhập mô tả ảnh trước khi tối ưu caption")
+    paths = [Path(require_asset(a)["path"]) for a in body.images[: config.MAX_INPUTS]]
+    count = max(1, min(3, int(body.variants)))
+    parts = [
+        f"Platform: {body.platform}",
+        f"Tone: {body.tone.strip() or 'tự nhiên, thu hút'}",
+        f"Length: {body.length}",
+        f"Visual / product brief: {prompt_text}",
+    ]
+    if body.goal.strip():
+        parts.append(f"Goal / CTA / key offer: {body.goal.strip()}")
+    if body.caption.strip():
+        parts.append(f"Current draft caption (improve it while keeping key info): {body.caption.strip()}")
+    if count > 1:
+        parts.append(f'Return {count} distinct caption options strictly as JSON: {{"variants": ["...", "..."]}}')
+    try:
+        raw = await provider_client.enhance(
+            "\n".join(parts),
+            paths,
+            SOCIAL_COPY_SYSTEM_PROMPT,
+            max_tokens=1600 if count > 1 else 1024,
+        )
+    except ProviderError as err:
+        raise HTTPException(400, str(err)) from err
+    cleaned = re.sub(r"^```[a-zA-Z]*\s*\n?", "", raw.strip())
+    cleaned = re.sub(r"\n?```\s*$", "", cleaned).strip()
+    if count > 1:
+        variants: list[str] = []
+        try:
+            parsed = json.loads(cleaned)
+            raw_list = parsed.get("variants") if isinstance(parsed, dict) else parsed if isinstance(parsed, list) else []
+            if isinstance(raw_list, list):
+                variants = [str(v).strip() for v in raw_list if str(v).strip()][:count]
+        except json.JSONDecodeError:
+            variants = [chunk.strip() for chunk in re.split(r"\n-{3,}\n|\n\n(?=\d+[\.\)])", cleaned) if chunk.strip()][:count]
+        if not variants:
+            variants = [cleaned]
+        return {"caption": variants[0], "variants": variants}
+    return {"caption": cleaned, "variants": [cleaned]}
+
+
+@router.get("/threads/{thread_id}/caption")
+async def get_thread_caption(thread_id: str) -> dict[str, Any]:
+    row = db.one("SELECT * FROM thread_captions WHERE thread_id = ?", (thread_id,))
+    if not row:
+        return {
+            "threadId": thread_id,
+            "platform": "facebook",
+            "tone": "tự nhiên, thu hút",
+            "length": "medium",
+            "goal": "",
+            "caption": "",
+            "variants": [],
+        }
+    raw_variants = json.loads(row.get("variants_json") or "[]") if isinstance(row.get("variants_json"), str) else []
+    return {
+        "threadId": row["thread_id"],
+        "platform": row["platform"],
+        "tone": row["tone"],
+        "length": row["length"],
+        "goal": row["goal"],
+        "caption": row["caption"],
+        "variants": [str(v) for v in raw_variants] if isinstance(raw_variants, list) else [],
+        "updatedAt": row["updated_at"],
+    }
+
+
+@router.put("/threads/{thread_id}/caption")
+async def put_thread_caption(thread_id: str, body: ThreadCaptionBody) -> dict[str, Any]:
+    clean_id = thread_id.strip()[:64]
+    if not clean_id:
+        raise HTTPException(400, "Thread ID is required")
+    now = time.time()
+    variants = [v.strip()[:6000] for v in body.variants if v.strip()][:5]
+    db.execute(
+        "INSERT INTO thread_captions(thread_id, platform, tone, length, goal, caption, variants_json, updated_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(thread_id) DO UPDATE SET platform=excluded.platform, tone=excluded.tone, length=excluded.length, "
+        "goal=excluded.goal, caption=excluded.caption, variants_json=excluded.variants_json, updated_at=excluded.updated_at",
+        (
+            clean_id,
+            body.platform,
+            body.tone.strip(),
+            body.length,
+            body.goal.strip(),
+            body.caption,
+            json.dumps(variants, ensure_ascii=False),
+            now,
+        ),
+    )
+    return {
+        "threadId": clean_id,
+        "platform": body.platform,
+        "tone": body.tone.strip(),
+        "length": body.length,
+        "goal": body.goal.strip(),
+        "caption": body.caption,
+        "variants": variants,
+        "updatedAt": now,
+    }
+
+
+# ---------- Prompt Hub & MCP client ----------
+@router.get("/prompts")
+async def list_prompt_templates(
+    q: str = "",
+    category: str = "",
+    topic: str = "",
+    mediaType: str = "",
+    sourceId: str = "",
+    favorite: bool = False,
+    hasImage: bool = False,
+    limit: int = 180,
+) -> dict[str, Any]:
+    return prompt_hub.list_prompts(
+        q=q,
+        category=category,
+        topic=topic,
+        media_type=mediaType,
+        source_id=sourceId,
+        favorite_only=favorite,
+        has_image=hasImage,
+        limit=limit,
+    )
+
+
+@router.get("/prompts/settings")
+async def get_prompt_sync_settings() -> dict[str, Any]:
+    return prompt_hub.get_sync_settings()
+
+
+@router.put("/prompts/settings")
+async def put_prompt_sync_settings(body: PromptSyncSettingsBody) -> dict[str, Any]:
+    return prompt_hub.update_sync_settings(auto_sync=body.autoSync, interval_hours=body.intervalHours)
+
+
+@router.post("/prompts/sync-all")
+async def sync_all_prompt_sources() -> dict[str, Any]:
+    return await prompt_hub.sync_all_sources(reason="manual")
+
+
+@router.post("/prompts")
+async def create_prompt_template(body: PromptCreateBody) -> dict[str, Any]:
+    try:
+        return prompt_hub.create_prompt(
+            title=body.title,
+            prompt=body.prompt,
+            negative=body.negative,
+            category=body.category,
+            tags=body.tags,
+            aspect=body.aspect,
+            preview_url=body.previewUrl,
+            model_hint=body.modelHint,
+            media_type=body.mediaType,
+            media_url=body.mediaUrl,
+            topic=body.topic,
+            external_url=body.externalUrl,
+            favorite=body.favorite,
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+
+
+@router.patch("/prompts/{prompt_id}")
+async def patch_prompt_template(prompt_id: str, body: PromptPatchBody) -> dict[str, Any]:
+    try:
+        return prompt_hub.update_prompt(prompt_id, body.model_dump(exclude_unset=True))
+    except KeyError as err:
+        raise HTTPException(404, "Không tìm thấy mẫu prompt") from err
+
+
+@router.delete("/prompts/{prompt_id}", status_code=204)
+async def remove_prompt_template(prompt_id: str) -> Response:
+    try:
+        prompt_hub.delete_prompt(prompt_id)
+    except KeyError as err:
+        raise HTTPException(404, "Không tìm thấy mẫu prompt") from err
+    return Response(status_code=204)
+
+
+@router.get("/prompts/sources")
+async def list_prompt_sources() -> list[dict[str, Any]]:
+    return prompt_hub.list_sources()
+
+
+@router.post("/prompts/sources")
+async def add_prompt_source(body: PromptSourceCreateBody) -> dict[str, Any]:
+    try:
+        return prompt_hub.add_source(
+            name=body.name,
+            kind=body.kind,
+            url=body.url,
+            config={"token": body.token, "tool": body.tool, "query": body.query},
+        )
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+
+
+@router.delete("/prompts/sources/{source_id}", status_code=204)
+async def delete_prompt_source(source_id: str) -> Response:
+    try:
+        prompt_hub.delete_source(source_id)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    except KeyError as err:
+        raise HTTPException(404, "Không tìm thấy nguồn prompt") from err
+    return Response(status_code=204)
+
+
+@router.post("/prompts/sources/{source_id}/sync")
+async def sync_prompt_source(source_id: str, body: PromptSourceSyncBody | None = None) -> dict[str, Any]:
+    req = body or PromptSourceSyncBody(query="", toolName="")
+    try:
+        return await prompt_hub.sync_source(
+            source_id,
+            query=req.query,
+            tool_name=req.toolName,
+            arguments=req.arguments,
+        )
+    except KeyError as err:
+        raise HTTPException(404, "Không tìm thấy nguồn prompt") from err
+    except RuntimeError as err:
+        raise HTTPException(502, str(err)) from err
+
+
+@router.post("/prompts/mcp/tools")
+async def probe_mcp_tools(body: McpToolsProbeBody) -> dict[str, Any]:
+    try:
+        tools = await prompt_hub.mcp_list_tools(body.url, token=body.token)
+        return {"tools": tools}
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    except Exception as err:
+        raise HTTPException(502, str(err)[:260]) from err
+
+
+@router.post("/prompts/remix")
+async def remix_prompt_template(body: PromptRemixBody) -> dict[str, str]:
+    paths = [Path(require_asset(a)["path"]) for a in body.images[: config.MAX_INPUTS]]
+    remix_input = prompt_hub.build_remix_input(body.templatePrompt, body.instruction, body.aspect)
+    try:
+        raw = await provider_client.enhance(
+            remix_input,
+            paths,
+            prompt_hub.PROMPT_REMIX_SYSTEM_PROMPT,
+            max_tokens=2048,
+        )
+    except ProviderError as err:
+        raise HTTPException(400, str(err)) from err
+    cleaned = re.sub(r"^```[a-zA-Z]*\s*\n?", "", raw.strip())
+    cleaned = re.sub(r"\n?```\s*$", "", cleaned).strip()
+    return {"prompt": cleaned}
 
 
 # ---------- workflows ----------

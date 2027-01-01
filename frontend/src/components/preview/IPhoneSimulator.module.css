@@ -1,0 +1,869 @@
+.frameWrap {
+  container-type: size;
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shell {
+  position: relative;
+  width: min(100cqw, calc(100cqh * 0.5));
+  height: min(100cqh, calc(100cqw / 0.5));
+  max-width: 376px;
+  max-height: 760px;
+  padding: 8px;
+  border-radius: 40px;
+  background: linear-gradient(145deg, #2d323e 0%, #171920 45%, #111319 72%, #282c37 100%);
+  border: 2px solid var(--iphone-edge);
+  box-shadow: var(--iphone-shadow), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.shell::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 84px;
+  width: 2px;
+  height: 24px;
+  border-radius: 2px;
+  background: #474d5c;
+  box-shadow: 0 36px 0 #474d5c, 0 76px 0 #474d5c;
+  pointer-events: none;
+}
+
+.shell::after {
+  content: "";
+  position: absolute;
+  right: -4px;
+  top: 120px;
+  width: 2px;
+  height: 56px;
+  border-radius: 2px;
+  background: #474d5c;
+  pointer-events: none;
+}
+
+.screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border-radius: 32px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--iphone-feed-bg);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.42);
+}
+
+.reelScreen {
+  background: #050608;
+  color: #ffffff;
+}
+
+/* Status Bar & Dynamic Island */
+.statusBar {
+  position: relative;
+  z-index: 8;
+  height: 30px;
+  padding: 0 16px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  flex-shrink: 0;
+  background: var(--iphone-bar-bg);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.statusOverlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  background: transparent;
+  color: #ffffff;
+  pointer-events: none;
+}
+
+.statusTime {
+  justify-self: start;
+  font-variant-numeric: tabular-nums;
+}
+
+.island {
+  width: 72px;
+  height: 20px;
+  border-radius: 999px;
+  background: #050608;
+}
+
+.statusIcons {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.signalBar {
+  width: 12px;
+  height: 8px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, currentColor 2px, transparent 2px 4px, currentColor 4px 6px, transparent 6px 8px, currentColor 8px);
+  opacity: 0.9;
+}
+
+.battery {
+  width: 18px;
+  height: 9px;
+  border-radius: 2px;
+  border: 1px solid currentColor;
+  background: linear-gradient(90deg, currentColor 0 72%, transparent 72%);
+  opacity: 0.9;
+}
+
+/* Social App Bar */
+.appBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding: 0 14px;
+  background: var(--iphone-bar-bg);
+  border-bottom: 1px solid var(--iphone-border);
+  flex-shrink: 0;
+}
+
+.appBarCenter {
+  justify-content: center;
+}
+
+.fbBrand {
+  color: var(--iphone-fb-blue);
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+.igBrand {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.threadsBrand {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.appBarIcons {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-2);
+}
+
+/* Feed Scroll */
+.feed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: clip;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  cursor: grab;
+  user-select: none;
+  scrollbar-width: none;
+}
+
+.feed::-webkit-scrollbar {
+  display: none;
+}
+
+.dragging {
+  cursor: grabbing;
+  scroll-behavior: auto;
+}
+
+.stories {
+  display: flex;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--iphone-card-bg);
+  border-bottom: 1px solid var(--iphone-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.stories::-webkit-scrollbar {
+  display: none;
+}
+
+.story {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-2);
+}
+
+.storyRing {
+  width: 44px;
+  height: 44px;
+  padding: 2px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f59e0b, #ec4899, #8b5cf6);
+}
+
+.storySelf {
+  background: var(--border-strong);
+}
+
+.storyInner {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--surface-3);
+  border: 2px solid var(--iphone-card-bg);
+}
+
+/* Social Card (both iPhone & Web) */
+.webStage {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: auto;
+}
+
+.socialCard {
+  background: var(--iphone-card-bg);
+  border-top: 1px solid var(--iphone-border);
+  border-bottom: 1px solid var(--iphone-border);
+  display: flex;
+  flex-direction: column;
+}
+
+.webCard {
+  width: min(460px, 100%);
+  border: 1px solid var(--border);
+  border-radius: var(--kn-radius-panel);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.postHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--surface-3);
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.postMeta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+
+.accountName {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.postSub {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.moreDots {
+  color: var(--text-3);
+  display: inline-flex;
+}
+
+.captionText {
+  padding: 0 12px 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.igCaption {
+  padding-top: 2px;
+  padding-bottom: 10px;
+}
+
+.seeMore {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--text-3);
+  font-weight: 560;
+  font-size: 12px;
+}
+
+.socialMediaWrap {
+  position: relative;
+  width: 100%;
+  max-height: 520px;
+  background: var(--surface-2);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.socialImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  cursor: zoom-in;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.emptyMedia {
+  padding: 20px;
+  text-align: center;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.mediaBadges {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.ratioBadge,
+.cropBadge {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+}
+
+.ratioBadge {
+  background: rgba(9, 10, 13, 0.72);
+  color: #f3f4f6;
+}
+
+.cropBadge {
+  background: rgba(217, 119, 6, 0.9);
+  color: #ffffff;
+}
+
+.carouselBtn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(9, 10, 13, 0.65);
+  color: #ffffff;
+  display: inline-grid;
+  place-items: center;
+}
+
+.carouselPrev {
+  left: 8px;
+}
+
+.carouselNext {
+  right: 8px;
+}
+
+.carouselDots {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+}
+
+.carouselDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.carouselDotOn {
+  background: #ffffff;
+}
+
+.socialActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: 6px 8px;
+  border-top: 1px solid var(--iphone-border);
+}
+
+.actBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: none;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 560;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.fbLiked {
+  color: var(--iphone-fb-blue);
+}
+
+.igActionRow,
+.threadsActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 2px 4px;
+}
+
+.threadsActions {
+  justify-content: flex-start;
+  gap: 14px;
+}
+
+.igLeftActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.iconAct {
+  display: inline-grid;
+  place-items: center;
+  border: none;
+  background: none;
+  color: var(--text);
+  padding: 2px;
+}
+
+.heartOn {
+  color: #ef4444;
+}
+
+.savedOn {
+  color: var(--accent);
+}
+
+.neighborCard {
+  background: var(--iphone-card-bg);
+  border-top: 1px solid var(--iphone-border);
+  padding: 10px 12px;
+  opacity: 0.65;
+}
+
+.neighborHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.neighborAvatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+
+.neighborLines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+
+.neighborLines span {
+  height: 7px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  width: 48%;
+}
+
+.neighborLines span:last-child {
+  width: 28%;
+}
+
+.neighborMedia {
+  height: 120px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.tabBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  height: 40px;
+  background: var(--iphone-bar-bg);
+  border-top: 1px solid var(--iphone-border);
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.tabActive {
+  color: var(--text);
+}
+
+.fbActive {
+  color: var(--iphone-fb-blue);
+}
+
+.homeBar {
+  width: 96px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 28%, transparent);
+  margin: 4px auto 6px;
+  flex-shrink: 0;
+}
+
+.homeBarDark {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  background: rgba(255, 255, 255, 0.55);
+  z-index: 8;
+}
+
+/* Reel / Short-Video Simulator */
+.reelFeed {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: clip;
+  scroll-snap-type: y mandatory;
+  cursor: grab;
+  user-select: none;
+  outline: none;
+  scrollbar-width: none;
+}
+
+.reelFeed::-webkit-scrollbar {
+  display: none;
+}
+
+.reelFeed:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--kn-accent);
+}
+
+.reelStatic {
+  overflow: hidden;
+  cursor: default;
+}
+
+.reelSlide {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  background: #050608;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.reelMediaBox {
+  position: relative;
+  width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  background: #050608;
+  flex-shrink: 0;
+}
+
+.reelFullBleed {
+  width: 100%;
+  height: 100%;
+}
+
+.reelScrimTop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 76px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.68), transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.reelScrimBottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44%;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.45) 52%, transparent 100%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.reelTopHud {
+  position: absolute;
+  top: 32px;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  color: #ffffff;
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.reelTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reelTab {
+  color: rgba(255, 255, 255, 0.62);
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+.reelTabOn {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.reelRightRail {
+  position: absolute;
+  right: 8px;
+  bottom: 72px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  pointer-events: none;
+  color: #ffffff;
+}
+
+.railAvatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 2px solid #ffffff;
+}
+
+.railAvatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.railStat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 10px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.reelBottomHud {
+  position: absolute;
+  left: 12px;
+  right: 54px;
+  bottom: 24px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  pointer-events: none;
+  color: #ffffff;
+}
+
+.reelAuthor {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.reelCaption {
+  font-size: 11px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.92);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.reelCta {
+  display: inline-flex;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--kn-accent);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.reelMusic {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* Safe zone guides */
+.safeGuides {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  display: none;
+}
+
+.showSafeZone .safeGuides {
+  display: block;
+}
+
+.safeTop,
+.safeRight,
+.safeBottom {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px dashed rgba(251, 191, 36, 0.85);
+  color: #fde68a;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.safeTop {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 10%;
+}
+
+.safeRight {
+  top: 42%;
+  right: 0;
+  width: 17%;
+  height: 36%;
+}
+
+.safeBottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 22%;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 4px 10px;
+}
+
+.reelNeighbor {
+  background: radial-gradient(circle at 50% 42%, #1d2230, #090a0d 72%);
+}
+
+.reelNeighborContent {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.reelNeighborPill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.reelNeighborContent p {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.reelNeighborContent small {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.56);
+}

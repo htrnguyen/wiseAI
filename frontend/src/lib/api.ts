@@ -190,9 +190,12 @@ export interface Status {
 /** "note" is a sticky note on the canvas; it never runs and has no connections. */
 export type NodeType = "image" | "kol" | "product" | "generate" | "removeBackground" | "promptPlan" | "video3d" | "note";
 
-export type Video3DStyle = "editorial";
-export type Video3DAspect = "9:16" | "1:1" | "16:9" | "4:5";
+export type Video3DStyle = "editorial" | "photo_motion";
+export type Video3DAspect = "9:16" | "3:4" | "4:5" | "1:1" | "4:3" | "16:9";
+export type Video3DCameraMotion = "push" | "orbit" | "handheld" | "parallax";
+export type Video3DTransition = "fade" | "cut" | "zoom" | "slide";
 export type Video3DBgm = "upbeat" | "ambient" | "custom" | "none";
+export type SocialPlatform = "facebook" | "instagram" | "threads";
 
 export interface Video3DVoiceOption {
   id: string;
@@ -224,6 +227,14 @@ export interface Video3DScene {
   voiceover?: string;
   svg?: string;
   motion: string;
+  sceneRole?: string;
+  imageAssetId?: string;
+  imageUrl?: string;
+  imageThumbUrl?: string;
+  imagePrompt?: string;
+  cameraMotion?: Video3DCameraMotion;
+  transition?: Video3DTransition;
+  ctaText?: string;
 }
 
 export interface Video3DProject {
@@ -375,6 +386,10 @@ export interface RunSummary {
   /** Up to 12 finished images, oldest first. */
   outputs: OutputImage[];
   current: { nodeId: string; nodeType?: NodeType; step: number; steps: number } | null;
+  threadId?: string | null;
+  parentRunId?: string | null;
+  editFromAssetId?: string | null;
+  userMessage?: string | null;
 }
 
 export interface OutputImage {
@@ -406,10 +421,97 @@ export interface EnhanceResult {
   prompt: string;
 }
 
+export type SocialCopyLength = "short" | "medium" | "long";
+export type PromptSourceKind = "builtin" | "github_json" | "huggingface" | "custom_json" | "civitai" | "mcp";
+
+export interface ThreadCaption {
+  threadId: string;
+  platform: SocialPlatform;
+  tone: string;
+  length: SocialCopyLength;
+  goal: string;
+  caption: string;
+  variants: string[];
+  updatedAt?: number;
+}
+
+export interface PromptTopicCount {
+  slug: string;
+  count: number;
+}
+
+export interface PromptSyncSettings {
+  autoSync: boolean;
+  intervalHours: number;
+  lastAutoSyncAt: number | null;
+  lastSummary?: {
+    reason?: string;
+    synced?: number;
+    imported?: number;
+    failed?: number;
+  } | null;
+}
+
+export interface PromptSyncAllResult {
+  synced: number;
+  imported: number;
+  total: number;
+  visualTotal: number;
+  errors: { sourceId: string; name: string; error: string }[];
+  lastAutoSyncAt: number;
+  sources: PromptSource[];
+}
+
+export interface PromptTemplate {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  title: string;
+  prompt: string;
+  negative: string;
+  category: string;
+  tags: string[];
+  aspect: Aspect;
+  previewUrl: string;
+  modelHint: string;
+  mediaType: "image" | "video";
+  mediaUrl: string;
+  topic: string;
+  externalUrl: string;
+  favorite: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PromptSource {
+  id: string;
+  name: string;
+  kind: PromptSourceKind;
+  url: string;
+  enabled: boolean;
+  hasToken: boolean;
+  defaultTool: string;
+  defaultQuery: string;
+  lastSyncedAt: number | null;
+  lastError: string | null;
+  itemCount: number;
+  createdAt: number;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
 export interface CreateRequest extends GenerateSettings {
   prompt: string;
   images: string[];
   folder: string | null;
+  threadId?: string | null;
+  parentRunId?: string | null;
+  editFromAssetId?: string | null;
+  smartEdit?: boolean;
 }
 
 export interface Video3DPresetsResponse {
@@ -490,11 +592,101 @@ export const api = {
   assetFromPath: (path: string) => request<Asset>("POST", "/api/assets/from-path", { path }),
   asset: (id: string) => request<Asset>("GET", `/api/assets/${id}`),
 
-  create: (req: CreateRequest) => request<{ runId: string }>("POST", "/api/create", req),
+  create: (req: CreateRequest) => request<{ runId: string; threadId?: string }>("POST", "/api/create", req),
   removeBackground: (asset: string, folder: string | null, quality?: Quality) =>
     request<{ runId: string }>("POST", "/api/remove-background", { asset, folder, quality }),
   enhance: (prompt: string, images: string[], signal?: AbortSignal) =>
     request<EnhanceResult>("POST", "/api/enhance", { prompt, images }, signal),
+  socialCopy: (
+    body: {
+      prompt: string;
+      caption?: string;
+      platform: SocialPlatform;
+      tone?: string;
+      length?: SocialCopyLength;
+      goal?: string;
+      variants?: number;
+      images?: string[];
+    },
+    signal?: AbortSignal,
+  ) => request<{ caption: string; variants?: string[] }>("POST", "/api/social-copy", body, signal),
+  getThreadCaption: (threadId: string) => request<ThreadCaption>("GET", `/api/threads/${encodeURIComponent(threadId)}/caption`),
+  saveThreadCaption: (
+    threadId: string,
+    body: { platform: SocialPlatform; tone: string; length: SocialCopyLength; goal: string; caption: string; variants: string[] },
+  ) => request<ThreadCaption>("PUT", `/api/threads/${encodeURIComponent(threadId)}/caption`, body),
+
+  prompts: {
+    list: (
+      params: {
+        q?: string;
+        category?: string;
+        topic?: string;
+        mediaType?: "image" | "video";
+        sourceId?: string;
+        favorite?: boolean;
+        hasImage?: boolean;
+        limit?: number;
+      } = {},
+    ) =>
+      request<{
+        items: PromptTemplate[];
+        categories: string[];
+        topics: PromptTopicCount[];
+        total: number;
+        visualTotal: number;
+        sync: PromptSyncSettings;
+      }>(
+        "GET",
+        `/api/prompts?${q({
+          q: params.q,
+          category: params.category,
+          topic: params.topic,
+          mediaType: params.mediaType,
+          sourceId: params.sourceId,
+          favorite: params.favorite ? "true" : undefined,
+          hasImage: params.hasImage ? "true" : undefined,
+          limit: params.limit,
+        })}`,
+      ),
+    create: (body: {
+      title: string;
+      prompt: string;
+      negative?: string;
+      category?: string;
+      tags?: string[];
+      aspect?: Aspect;
+      previewUrl?: string;
+      modelHint?: string;
+      mediaType?: "image" | "video";
+      mediaUrl?: string;
+      topic?: string;
+      externalUrl?: string;
+      favorite?: boolean;
+    }) => request<PromptTemplate>("POST", "/api/prompts", body),
+    settings: () => request<PromptSyncSettings>("GET", "/api/prompts/settings"),
+    updateSettings: (body: { autoSync?: boolean; intervalHours?: number }) =>
+      request<PromptSyncSettings>("PUT", "/api/prompts/settings", body),
+    syncAll: () => request<PromptSyncAllResult>("POST", "/api/prompts/sync-all"),
+    update: (
+      id: string,
+      patch: Partial<{ title: string; prompt: string; negative: string; category: string; tags: string[]; aspect: Aspect; favorite: boolean }>,
+    ) => request<PromptTemplate>("PATCH", `/api/prompts/${encodeURIComponent(id)}`, patch),
+    remove: (id: string) => request<void>("DELETE", `/api/prompts/${encodeURIComponent(id)}`),
+    sources: () => request<PromptSource[]>("GET", "/api/prompts/sources"),
+    addSource: (body: { name: string; kind: Exclude<PromptSourceKind, "builtin">; url: string; token?: string; tool?: string; query?: string }) =>
+      request<PromptSource>("POST", "/api/prompts/sources", body),
+    removeSource: (id: string) => request<void>("DELETE", `/api/prompts/sources/${encodeURIComponent(id)}`),
+    syncSource: (id: string, body: { query?: string; toolName?: string; arguments?: Record<string, unknown> } = {}) =>
+      request<{ source: PromptSource; imported: number; total: number }>(
+        "POST",
+        `/api/prompts/sources/${encodeURIComponent(id)}/sync`,
+        body,
+      ),
+    mcpTools: (body: { url: string; token?: string }) => request<{ tools: McpToolInfo[] }>("POST", "/api/prompts/mcp/tools", body),
+    remix: (body: { templatePrompt: string; instruction?: string; aspect?: Aspect; images?: string[] }) =>
+      request<{ prompt: string }>("POST", "/api/prompts/remix", body),
+  },
 
   workflows: () => request<WorkflowSummary[]>("GET", "/api/workflows"),
   createWorkflow: (body: { name?: string; graph?: Graph; folder?: string | null; starter?: "blank" | "combine" | "cutout" | "social_set" | "video_3d" }) =>
@@ -582,6 +774,15 @@ export const api = {
       return request<Video3DProject>("POST", `/api/video3d/${id}/audio`, form);
     },
     generateScene: (id: string) => request<Video3DProject>("POST", `/api/video3d/${id}/generate`),
+    generateSceneImage: (
+      id: string,
+      sceneIndex: number,
+      body: { prompt?: string; assetId?: string; size?: Size; quality?: Quality },
+    ) => request<Video3DProject>("POST", `/api/video3d/${id}/scenes/${sceneIndex}/image`, body),
+    generateAllSceneImages: (
+      id: string,
+      body?: { onlyMissing?: boolean; size?: Size; quality?: Quality },
+    ) => request<Video3DProject>("POST", `/api/video3d/${id}/scene-images`, body ?? {}),
     render: (id: string) => request<Video3DProject>("POST", `/api/video3d/${id}/render`),
   },
 };
