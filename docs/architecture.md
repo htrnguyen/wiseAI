@@ -62,15 +62,21 @@ flowchart LR
 | `backend/app/provider.py` | LiteLLM client, UI/env config merging, model listing, vision grounding, safety audit, edit→generate fallback |
 | `backend/app/image_requests.py` | Aspect ratio → pixel size mapping, quality mapping, prompt formatting |
 | `backend/app/executor.py` | DAG validator, topological scheduler, `promptPlan`, `video3d`, retry/cancel |
-| `backend/app/video3d.py` | Storyboard AI prompt + GitHub README grounding, SVG sanitizer, workspace writer, headless Chromium + FFmpeg orchestrator |
-| `backend/app/video3d_template.py` | Light-mode HTML/CSS/JS template: `#svg-stage` animator (`data-anim`), softbox 3D Canvas fallback, Stickman narrator |
+| `backend/app/video3d.py` | Storyboard AI prompt + GitHub README grounding, SVG sanitizer, 6-aspect workspace writer (`editorial` + `photo_motion`), headless Chromium + FFmpeg orchestrator |
+| `backend/app/video3d_template.py` | Pure-code `editorial` (`3D Explainer`) template: `#svg-stage` animator (`data-anim`), softbox 3D Canvas fallback, Stickman narrator |
+| `backend/app/video3d_photo_template.py` | `photo_motion` (`Ảnh → Motion`) 30fps Canvas template: image preloading, `push`/`orbit`/`handheld`/`parallax` camera motion, transitions, safe-zone caption & CTA |
 | `backend/app/tts.py` | Local KorvaTTS batch dispatcher, SHA-256 clip cache, BGM/SFX generator, `48 kHz` AAC `-16 LUFS` mixer |
 | `backend/app/korva_worker.py` | Ephemeral ONNX Runtime subprocess for zero-idle local KorvaTTS synthesis (`44.1 kHz`, offline snapshot reuse) |
 | `backend/app/starters.py` | Starter workflow builders (`social_set`, `video_3d`, `combine`, `cutout`, `blank`) |
-| `backend/app/db.py` | SQLite schema, safe column migrations, CRUD helpers |
+| `backend/app/db.py` | SQLite schema (`settings`, `folders`, `assets`, `workflows`, `runs`, `run_nodes`, `video3d_projects`, `prompt_sources`, `prompt_templates` with visual `media_type`/`media_url`/`topic`/`external_url`, `thread_captions`), safe column migrations, CRUD helpers |
+| `backend/app/prompt_hub.py` | Visual Prompt Hub engine: built-in starter seeding, MuseAIGen / GitHub JSON/JSONL / Hugging Face / Civitai SFW (`withMeta=true`, resized thumbnails, pagination) parsers, Streamable HTTP MCP client, concurrent `sync_all_sources`, daily background auto-sync scheduler (`promptHubSync` setting + SSE `prompts` event), Remix prompt builder |
+| `backend/app/mcp_server.py` | Local Streamable HTTP MCP server (`POST /mcp`, JSON-RPC 2.0) exposing `wiseai_search_prompts`, `wiseai_save_prompt`, `wiseai_social_copy`, `wiseai_create_image`, `wiseai_get_run` |
 | `backend/app/files.py` | Safe file I/O, PNG/MP4 saving, metadata, thumbnails, 30-day trash |
 | `backend/app/events.py` | In-process SSE broker |
 | `frontend/src/lib/api.ts` | Typed HTTP client and shared TypeScript interfaces |
-| `frontend/src/components/ProviderModal.tsx` | Unified 2-tab (**LLM · Image**) API provider settings modal with live model browser |
+| `frontend/src/components/ProviderModal.tsx` | Unified 2-tab (**LLM · Image**) API provider settings modal with live model browser & fallback model selector |
+| `frontend/src/components/studio/PromptHubModal.tsx` | Full-screen MuseAIGen-style visual Prompt Hub gallery: responsive masonry image/video grid with hover video preview, topic & media pills, split detail view, 1-click Raw / Video / Remix with attached images, **`Cập nhật ngay`** + daily auto-sync scheduler toggle, external API/GitHub/Civitai/MCP source sync & local `/mcp` endpoint copy |
+| `frontend/src/components/preview/IPhoneSimulator.tsx` | Reusable Space Titanium iPhone hardware simulator (`social`: FB/IG/Threads/Web + crop sim; `reel`: TikTok/Reels/Shorts + swipe feed + Safe zone) |
+| `frontend/src/lib/handoff.ts` | Bi-directional Zustand handoff queue (`sendToCreate`, `sendToVideo`) across Create, Library, CreateRun, and Video3D |
 | `frontend/src/flow/` | React Flow canvas, custom nodes (`kol`, `product`, `image`, `promptPlan`, `generate`, `removeBackground`, `video3d`, `note`), `NodePanel`, `useGraph`, `graph.ts`, `transfer.ts` |
 | `frontend/src/pages/` | `Create`, `CreateRun`, `Workflows`, `WorkflowEditor`, `Video3D`, `Activity`, `RunView`, `Library` |
