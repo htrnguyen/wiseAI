@@ -1,0 +1,1786 @@
+{
+  "id": "e3f2b845-8f2c-4b5a-9caf-eac1029d3e7e",
+  "revision": 0,
+  "last_node_id": 151,
+  "last_link_id": 297,
+  "nodes": [
+    {
+      "id": 115,
+      "type": "ResolutionSelector",
+      "pos": [
+        -1490,
+        6060
+      ],
+      "size": [
+        270,
+        170
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "showAdvanced": false,
+      "properties": {
+        "Node name for S&R": "ResolutionSelector",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "width",
+          "type": "INT",
+          "links": [
+            276
+          ]
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": [
+            277
+          ]
+        }
+      ],
+      "title": "Resolution Selector (Size)",
+      "widgets_values": [
+        "1:1 (Square)",
+        0.9000000000000005,
+        32
+      ],
+      "widgets_values_named": {
+        "aspect_ratio": "1:1 (Square)",
+        "megapixels": 0.9000000000000005,
+        "multiple": 32
+      },
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 116,
+      "type": "MarkdownNote",
+      "pos": [
+        -2030,
+        4850
+      ],
+      "size": [
+        450,
+        890
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "Note: MiniMax H3",
+      "widgets_values": [
+        "## MiniMax H3\n\n**Input Assets**\n- [red_superboy_on_city_roof.png](https://raw.githubusercontent.com/Comfy-Org/workflow_templates/refs/heads/main/input/red_superboy_on_city_roof.png) — required workflow input (`input/red_superboy_on_city_roof.png`)\n- [mecha_dragon_lightning.png](https://raw.githubusercontent.com/Comfy-Org/workflow_templates/refs/heads/main/input/mecha_dragon_lightning.png) — required workflow input (`input/mecha_dragon_lightning.png`)\n\n[MiniMax H3](https://www.minimax.io/blog/minimax-h3) is MiniMax's general-purpose, omni-modal generation model. It jointly understands text, image, video, and audio, and generates video with **native stereo audio**: voice, sound effects, and music are modeled jointly in a single forward pass, not layered on afterward. Output is up to 2K resolution, 24fps, and up to about 15 seconds.\n\n## ComfyUI links\n- [ComfyUI#15224](https://github.com/Comfy-Org/ComfyUI/pull/15224)\n- [🤗 Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3)\n\n## About this workflow\n\nThis template runs the **reference-to-video (ref2va)** task using the `MiniMaxH3ReferenceToVideo` node. It takes any mix of reference images, videos, and standalone audio, and weaves them into the generation to lock in a character's identity, a style, a motion, a camera move, or a voice.\n\n**Key inputs**\n\n- **ref_images / ref_videos / ref_video_audios / ref_audios**: up to 9 reference images, 3 reference videos (each may carry its own paired soundtrack), and 3 standalone reference audio clips\n- **prompt**: reference the inputs by tag, in the exact order they were connected, for example `<Picture 1>`, `<Video 1>`, `<Audio 1>`, then describe the target scene, motion, and audio\n- **ref_image_size**: `match` scales references down to the generation's resolution (faster); `max` keeps up to a 2048px short edge for stronger identity fidelity, at the cost of speed since reference tokens ride along every sampling step\n- **width / height**: set via Resolution Selector.\n- **duration (seconds)**: converted to a valid frame `length` by the Math Expression node\n\n**Sampling and decode**\n\n- Sampler: `res_multistep`. `beta` or `normal` scheduler tends to outperform `simple` for reference-heavy prompts like this one\n- The sampler's joint audio+video `LATENT` output feeds directly into both `VAEDecode` (video, `minimax_h3_video_vae_int8_convrot`) and `VAEDecodeAudio` (audio, `minimax_h3_audio_vae_fp32`); each decode node automatically pulls its own half out of the packed latent. `CreateVideo` then muxes the two into a single MP4 with synced sound\n- The diffusion model here is `minimax_h3_ref2va_pruned_int8_convrot.safetensors`, a different set of weights from the `fl2va` model used by the t2v/i2v templates\n\nRef2va's output is very sensitive to prompt wording; matching the reference tags precisely and being explicit about which reference drives which part of the shot tends to work best.\n"
+      ],
+      "widgets_values_named": {
+        "text": "## MiniMax H3\n\n**Input Assets**\n- [red_superboy_on_city_roof.png](https://raw.githubusercontent.com/Comfy-Org/workflow_templates/refs/heads/main/input/red_superboy_on_city_roof.png) — required workflow input (`input/red_superboy_on_city_roof.png`)\n- [mecha_dragon_lightning.png](https://raw.githubusercontent.com/Comfy-Org/workflow_templates/refs/heads/main/input/mecha_dragon_lightning.png) — required workflow input (`input/mecha_dragon_lightning.png`)\n\n[MiniMax H3](https://www.minimax.io/blog/minimax-h3) is MiniMax's general-purpose, omni-modal generation model. It jointly understands text, image, video, and audio, and generates video with **native stereo audio**: voice, sound effects, and music are modeled jointly in a single forward pass, not layered on afterward. Output is up to 2K resolution, 24fps, and up to about 15 seconds.\n\n## ComfyUI links\n- [ComfyUI#15224](https://github.com/Comfy-Org/ComfyUI/pull/15224)\n- [🤗 Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3)\n\n## About this workflow\n\nThis template runs the **reference-to-video (ref2va)** task using the `MiniMaxH3ReferenceToVideo` node. It takes any mix of reference images, videos, and standalone audio, and weaves them into the generation to lock in a character's identity, a style, a motion, a camera move, or a voice.\n\n**Key inputs**\n\n- **ref_images / ref_videos / ref_video_audios / ref_audios**: up to 9 reference images, 3 reference videos (each may carry its own paired soundtrack), and 3 standalone reference audio clips\n- **prompt**: reference the inputs by tag, in the exact order they were connected, for example `<Picture 1>`, `<Video 1>`, `<Audio 1>`, then describe the target scene, motion, and audio\n- **ref_image_size**: `match` scales references down to the generation's resolution (faster); `max` keeps up to a 2048px short edge for stronger identity fidelity, at the cost of speed since reference tokens ride along every sampling step\n- **width / height**: set via Resolution Selector.\n- **duration (seconds)**: converted to a valid frame `length` by the Math Expression node\n\n**Sampling and decode**\n\n- Sampler: `res_multistep`. `beta` or `normal` scheduler tends to outperform `simple` for reference-heavy prompts like this one\n- The sampler's joint audio+video `LATENT` output feeds directly into both `VAEDecode` (video, `minimax_h3_video_vae_int8_convrot`) and `VAEDecodeAudio` (audio, `minimax_h3_audio_vae_fp32`); each decode node automatically pulls its own half out of the packed latent. `CreateVideo` then muxes the two into a single MP4 with synced sound\n- The diffusion model here is `minimax_h3_ref2va_pruned_int8_convrot.safetensors`, a different set of weights from the `fl2va` model used by the t2v/i2v templates\n\nRef2va's output is very sensitive to prompt wording; matching the reference tags precisely and being explicit about which reference drives which part of the shot tends to work best.\n"
+      },
+      "color": "#222",
+      "bgcolor": "#000"
+    },
+    {
+      "id": 117,
+      "type": "MarkdownNote",
+      "pos": [
+        -2500,
+        4850
+      ],
+      "size": [
+        440,
+        740
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "Note: Model Links",
+      "widgets_values": [
+        "## Model Links\n\n- [Hugging Face:Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3)\n\n### Alternative Repos\n\n- [ModelScope:Comfy-Org/MiniMax-H3](https://modelscope.cn/models/Comfy-Org/MiniMax-H3)\n\n**vae**\n\n- [minimax_h3_video_vae_int8_convrot.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors) (2.62 GB)\n- [minimax_h3_audio_vae_fp32.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors) (577.2 MB)\n\n**diffusion_models**\n\n- [minimax_h3_ref2va_pruned_int8_convrot.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors) (19.53 GB)\n\n**text_encoders**\n\n- [qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors) (14.61 GB)\n\n**loras**\n\n- 4 steps: [minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors) (1.82 GB)\n\n**embeddings**\n\n- [10 style embeddings](https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main/embeddings) (`minimaxh3_*.safetensors`), for example `minimaxh3_art_is_explosion`\n\n## Model Storage Location\n\n```\n📂 ComfyUI/\n├── 📂 models/\n│   ├── 📂 vae/\n│   │   ├── minimax_h3_video_vae_int8_convrot.safetensors\n│   │   └── minimax_h3_audio_vae_fp32.safetensors\n│   ├── 📂 diffusion_models/\n│   │   └── minimax_h3_ref2va_pruned_int8_convrot.safetensors\n│   ├── 📂 text_encoders/\n│   │   └── qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors\n│   ├── 📂 loras/\n│   │   └── minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors\n│   └── 📂 embeddings/\n│       └── minimaxh3_art_is_explosion.safetensors\n```\n\n## Using Prompt Embeddings\n\nPrompt embeddings (supported since [ComfyUI#15697](https://github.com/Comfy-Org/ComfyUI/pull/15697)) add reusable style tokens to your prompt. Download one or more embeddings from the folder above into `ComfyUI/models/embeddings/`, then reference one in the prompt text with the `embedding:` prefix and the filename without its extension, for example:\n\n`embedding:minimaxh3_art_is_explosion`\n\nUsing an embedding is optional and the template runs fine without one.\n\n## Report Issue\n\nNote: if this workflow does not run, first make sure ComfyUI is up to date and its models are prepared ([update guide](https://docs.comfy.org/installation/update_comfyui)).\n\n1. **Desktop**: on the build's Overview tab click **Update**; if a node or feature is still missing, switch the update channel there to **Latest on GitHub** and update again (Stable is the default).\n2. **Portable**: run `update/update_comfyui.bat`.\n3. **Manual install**: `git checkout master && git pull` in the ComfyUI folder.\n4. **Comfy Cloud**: follows stable releases only, so this template may not be available there yet.\n\n- Cannot run / runtime errors: [ComfyUI/issues](https://github.com/comfyanonymous/ComfyUI/issues)\n- UI / frontend issues: [ComfyUI_frontend/issues](https://github.com/Comfy-Org/ComfyUI_frontend/issues)\n- Workflow issues: [workflow_templates/issues](https://github.com/Comfy-Org/workflow_templates/issues)"
+      ],
+      "widgets_values_named": {
+        "text": "## Model Links\n\n- [Hugging Face:Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3)\n\n### Alternative Repos\n\n- [ModelScope:Comfy-Org/MiniMax-H3](https://modelscope.cn/models/Comfy-Org/MiniMax-H3)\n\n**vae**\n\n- [minimax_h3_video_vae_int8_convrot.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors) (2.62 GB)\n- [minimax_h3_audio_vae_fp32.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors) (577.2 MB)\n\n**diffusion_models**\n\n- [minimax_h3_ref2va_pruned_int8_convrot.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors) (19.53 GB)\n\n**text_encoders**\n\n- [qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors) (14.61 GB)\n\n**loras**\n\n- 4 steps: [minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors) (1.82 GB)\n\n**embeddings**\n\n- [10 style embeddings](https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main/embeddings) (`minimaxh3_*.safetensors`), for example `minimaxh3_art_is_explosion`\n\n## Model Storage Location\n\n```\n📂 ComfyUI/\n├── 📂 models/\n│   ├── 📂 vae/\n│   │   ├── minimax_h3_video_vae_int8_convrot.safetensors\n│   │   └── minimax_h3_audio_vae_fp32.safetensors\n│   ├── 📂 diffusion_models/\n│   │   └── minimax_h3_ref2va_pruned_int8_convrot.safetensors\n│   ├── 📂 text_encoders/\n│   │   └── qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors\n│   ├── 📂 loras/\n│   │   └── minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors\n│   └── 📂 embeddings/\n│       └── minimaxh3_art_is_explosion.safetensors\n```\n\n## Using Prompt Embeddings\n\nPrompt embeddings (supported since [ComfyUI#15697](https://github.com/Comfy-Org/ComfyUI/pull/15697)) add reusable style tokens to your prompt. Download one or more embeddings from the folder above into `ComfyUI/models/embeddings/`, then reference one in the prompt text with the `embedding:` prefix and the filename without its extension, for example:\n\n`embedding:minimaxh3_art_is_explosion`\n\nUsing an embedding is optional and the template runs fine without one.\n\n## Report Issue\n\nNote: if this workflow does not run, first make sure ComfyUI is up to date and its models are prepared ([update guide](https://docs.comfy.org/installation/update_comfyui)).\n\n1. **Desktop**: on the build's Overview tab click **Update**; if a node or feature is still missing, switch the update channel there to **Latest on GitHub** and update again (Stable is the default).\n2. **Portable**: run `update/update_comfyui.bat`.\n3. **Manual install**: `git checkout master && git pull` in the ComfyUI folder.\n4. **Comfy Cloud**: follows stable releases only, so this template may not be available there yet.\n\n- Cannot run / runtime errors: [ComfyUI/issues](https://github.com/comfyanonymous/ComfyUI/issues)\n- UI / frontend issues: [ComfyUI_frontend/issues](https://github.com/Comfy-Org/ComfyUI_frontend/issues)\n- Workflow issues: [workflow_templates/issues](https://github.com/Comfy-Org/workflow_templates/issues)"
+      },
+      "color": "#222",
+      "bgcolor": "#000"
+    },
+    {
+      "id": 119,
+      "type": "VAELoader",
+      "pos": [
+        -1490,
+        5490
+      ],
+      "size": [
+        640,
+        70
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAELoader",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "models": [
+          {
+            "directory": "vae",
+            "name": "minimax_h3_video_vae_int8_convrot.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors"
+          }
+        ]
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            251,
+            273
+          ]
+        }
+      ],
+      "widgets_values": [
+        "minimax_h3_video_vae_int8_convrot.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
+      }
+    },
+    {
+      "id": 120,
+      "type": "VAELoader",
+      "pos": [
+        -1490,
+        5630
+      ],
+      "size": [
+        650,
+        70
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAELoader",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "models": [
+          {
+            "directory": "vae",
+            "name": "minimax_h3_audio_vae_fp32.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors"
+          }
+        ]
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            250,
+            274
+          ]
+        }
+      ],
+      "widgets_values": [
+        "minimax_h3_audio_vae_fp32.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+      }
+    },
+    {
+      "id": 121,
+      "type": "VAEDecodeAudio",
+      "pos": [
+        20,
+        5750
+      ],
+      "size": [
+        230,
+        60
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 27,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAEDecodeAudio",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 281
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 250
+        }
+      ],
+      "outputs": [
+        {
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": []
+        }
+      ]
+    },
+    {
+      "id": 122,
+      "type": "VAEDecode",
+      "pos": [
+        20,
+        5650
+      ],
+      "size": [
+        230,
+        60
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 26,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "VAEDecode",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 280
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 251
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            296
+          ]
+        }
+      ]
+    },
+    {
+      "id": 123,
+      "type": "KSamplerSelect",
+      "pos": [
+        0,
+        5200
+      ],
+      "size": [
+        370,
+        70
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "KSamplerSelect",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SAMPLER",
+          "type": "SAMPLER",
+          "links": [
+            255
+          ]
+        }
+      ],
+      "widgets_values": [
+        "res_multistep"
+      ],
+      "widgets_values_named": {
+        "sampler_name": "res_multistep"
+      }
+    },
+    {
+      "id": 124,
+      "type": "BasicScheduler",
+      "pos": [
+        0,
+        5320
+      ],
+      "size": [
+        370,
+        130
+      ],
+      "flags": {},
+      "order": 22,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BasicScheduler",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 252
+        },
+        {
+          "name": "steps",
+          "type": "INT",
+          "widget": {
+            "name": "steps"
+          },
+          "link": 289
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": [
+            256
+          ]
+        }
+      ],
+      "widgets_values": [
+        "simple",
+        20,
+        1
+      ],
+      "widgets_values_named": {
+        "scheduler": "simple",
+        "steps": 20,
+        "denoise": 1
+      }
+    },
+    {
+      "id": 125,
+      "type": "SamplerCustomAdvanced",
+      "pos": [
+        410,
+        5120
+      ],
+      "size": [
+        230,
+        140
+      ],
+      "flags": {},
+      "order": 25,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "SamplerCustomAdvanced",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [
+        {
+          "name": "noise",
+          "type": "NOISE",
+          "link": 253
+        },
+        {
+          "name": "guider",
+          "type": "GUIDER",
+          "link": 254
+        },
+        {
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": 255
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 256
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 271
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "LATENT",
+          "links": [
+            280,
+            281
+          ]
+        },
+        {
+          "name": "denoised_output",
+          "type": "LATENT",
+          "links": []
+        }
+      ]
+    },
+    {
+      "id": 126,
+      "type": "BasicGuider",
+      "pos": [
+        0,
+        5090
+      ],
+      "size": [
+        360,
+        60
+      ],
+      "flags": {},
+      "order": 24,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BasicGuider",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 288
+        },
+        {
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 270
+        }
+      ],
+      "outputs": [
+        {
+          "name": "GUIDER",
+          "type": "GUIDER",
+          "links": [
+            254
+          ]
+        }
+      ]
+    },
+    {
+      "id": 127,
+      "type": "UNETLoader",
+      "pos": [
+        -1490,
+        4980
+      ],
+      "size": [
+        640,
+        90
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "UNETLoader",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "models": [
+          {
+            "directory": "diffusion_models",
+            "name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors"
+          }
+        ]
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            252,
+            285,
+            287
+          ]
+        }
+      ],
+      "widgets_values": [
+        "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "weight_dtype": "default"
+      }
+    },
+    {
+      "id": 128,
+      "type": "CLIPLoader",
+      "pos": [
+        -1490,
+        5300
+      ],
+      "size": [
+        640,
+        120
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "CLIPLoader",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "models": [
+          {
+            "directory": "text_encoders",
+            "name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
+          }
+        ]
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            272
+          ]
+        }
+      ],
+      "widgets_values": [
+        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "minimax",
+        "default"
+      ],
+      "widgets_values_named": {
+        "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "type": "minimax",
+        "device": "default"
+      }
+    },
+    {
+      "id": 129,
+      "type": "RandomNoise",
+      "pos": [
+        0,
+        4950
+      ],
+      "size": [
+        360,
+        90
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "RandomNoise",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "NOISE",
+          "type": "NOISE",
+          "links": [
+            253
+          ]
+        }
+      ],
+      "widgets_values": [
+        671965800087153,
+        "randomize"
+      ],
+      "widgets_values_named": {
+        "noise_seed": 671965800087153,
+        "control_after_generate": "randomize"
+      }
+    },
+    {
+      "id": 131,
+      "type": "ComfyMathExpression",
+      "pos": [
+        -1490,
+        6440
+      ],
+      "size": [
+        225,
+        74
+      ],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 17,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "ComfyMathExpression",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [
+        {
+          "name": "values",
+          "type": "COMFY_AUTOGROW_V3",
+          "link": null
+        },
+        {
+          "label": "a",
+          "name": "values.a",
+          "shape": 7,
+          "type": "FLOAT,INT,BOOLEAN",
+          "link": 261
+        },
+        {
+          "label": "b",
+          "name": "values.b",
+          "shape": 7,
+          "type": "FLOAT,INT,BOOLEAN",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "FLOAT",
+          "type": "FLOAT",
+          "links": []
+        },
+        {
+          "name": "INT",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "BOOL",
+          "type": "BOOLEAN",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17"
+      ],
+      "widgets_values_named": {
+        "expression": "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17"
+      }
+    },
+    {
+      "id": 132,
+      "type": "PrimitiveFloat",
+      "pos": [
+        -1490,
+        6300
+      ],
+      "size": [
+        270,
+        70
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "PrimitiveFloat",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "FLOAT",
+          "type": "FLOAT",
+          "links": [
+            261
+          ]
+        }
+      ],
+      "title": "Float (Duration)",
+      "widgets_values": [
+        1.0269562977782698e-15
+      ],
+      "widgets_values_named": {
+        "value": 1.0269562977782698e-15
+      },
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 136,
+      "type": "MiniMaxH3ReferenceToVideo",
+      "pos": [
+        -620,
+        5420
+      ],
+      "size": [
+        400,
+        344
+      ],
+      "flags": {},
+      "order": 23,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3ReferenceToVideo",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 272
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "widget": {
+            "name": "prompt"
+          },
+          "link": 295
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": 276
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "widget": {
+            "name": "height"
+          },
+          "link": 277
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": 273
+        },
+        {
+          "name": "audio_vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": 274
+        },
+        {
+          "name": "ref_images",
+          "type": "COMFY_AUTOGROW_V3",
+          "link": null
+        },
+        {
+          "label": "ref_image_0",
+          "name": "ref_images.ref_image_0",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 278
+        },
+        {
+          "label": "ref_image_1",
+          "name": "ref_images.ref_image_1",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "ref_videos",
+          "type": "COMFY_AUTOGROW_V3",
+          "link": null
+        },
+        {
+          "label": "ref_video_0",
+          "name": "ref_videos.ref_video_0",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "ref_video_audios",
+          "type": "COMFY_AUTOGROW_V3",
+          "link": null
+        },
+        {
+          "label": "ref_video_audio_0",
+          "name": "ref_video_audios.ref_video_audio_0",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "ref_audios",
+          "type": "COMFY_AUTOGROW_V3",
+          "link": null
+        },
+        {
+          "label": "ref_audio_0",
+          "name": "ref_audios.ref_audio_0",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            270
+          ]
+        },
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            271
+          ]
+        }
+      ],
+      "widgets_values": [
+        "",
+        1344,
+        768,
+        5,
+        "match"
+      ],
+      "widgets_values_named": {
+        "prompt": "",
+        "width": 1344,
+        "height": 768,
+        "length": 5,
+        "ref_image_size": "match"
+      }
+    },
+    {
+      "id": 137,
+      "type": "LoadImage",
+      "pos": [
+        -1050,
+        5960
+      ],
+      "size": [
+        290,
+        330
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "LoadImage",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            278
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": null
+        }
+      ],
+      "title": "Up character sheet lên đây",
+      "widgets_values": [
+        "ComfyUI_00001.png",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "ComfyUI_00001.png",
+        "upload": "image"
+      }
+    },
+    {
+      "id": 138,
+      "type": "PrimitiveStringMultiline",
+      "pos": [
+        -1490,
+        6520
+      ],
+      "size": [
+        370,
+        390
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "PrimitiveStringMultiline",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": [
+            293
+          ]
+        }
+      ],
+      "title": "Input Text (Prompt)",
+      "widgets_values": [
+        "positive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, warm nostalgic daylight, 1:1 square composition, no text, no watermark, wide low-angle establishing shot looking up at a massive ancient mango tree, <Picture 1> standing small at the bottom left near the thick gnarled trunk, gripping a very long slender bamboo pole with both hands and aiming the tip diagonally upward toward high distant branches loaded with small palm-sized ripe red-gold mangoes far above her head, clear height distance between the girl on the ground and the high fruit canopy, dappled sunlight rays filtering through dense green leaves\n---\npositive: Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, warm sunlight, 1:1 square composition, no text, no watermark, tight close-up shot of a cluster of three palm-sized ripe red-orange mangoes hanging still from a thin green leafy twig high in the tree canopy, tip of a slender bamboo pole positioned just inches below the branch ready to tap it, creamy green bokeh foliage with bright sunbeams behind, crisp cel-shaded fruit skin with morning dew droplets\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, warm daylight, 1:1 square composition, no text, no watermark, medium close-up chest-up shot from a slight high angle, <Picture 1> wearing a woven rattan backpack basket on her shoulders, looking straight up with wide eager eyes and an open excited mouth, both empty hands raised palms-up in front of her chest ready to catch a falling mango from above, soft sunlit green forest canopy blurred in background\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, warm daylight, 1:1 square composition, no text, no watermark, medium close-up chest-up shot, <Picture 1> wearing her woven rattan backpack basket, smiling brightly while holding two fresh palm-sized ripe red mangoes safely against her chest, one mango in each hand, dappled forest sunlight on her hair and shoulders, lush green foliage bokeh behind\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, low ground-level close-up tracking shot of <Picture 1>'s bare tan feet mid-stride sprinting dynamically forward along a mossy dirt forest trail toward the lower right foreground, bottom edge of her faded indigo dress and woven basket visible at top left, sun-dappled dirt path with scattered leaves\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, dynamic side-profile medium shot, <Picture 1> carrying a woven rattan backpack basket filled with red mangoes, mid-leap vaulting cleanly from left to right over a large moss-covered fallen tree trunk in a dense sunlit forest, knees tucked up, braid flying behind her, lush ferns and shafts of sunlight in background\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, low-angle close-up action shot at water level, <Picture 1>'s bare tan feet stepping firmly onto a wet mossy river boulder in the middle of a shallow clear turquoise forest stream, crisp white and cyan water splashes bursting upward around the rock, sunlit green ferns along the stream bank behind\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, wide side-view action shot across a gentle turquoise forest river, <Picture 1> wearing her mango-filled backpack basket standing poised on the front bow of a small rustic wooden rowboat gliding near the grassy riverbank, knees slightly bent ready to leap onto the mossy shore on the right, overhanging jungle vines and sunbeams hitting the water\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, eye-level front medium shot on a leaf-strewn forest floor, <Picture 1> wearing her woven backpack basket landing in a low agile crouch on both bare feet, fingertips lightly touching the dry autumn leaves on the ground for balance, confident determined smile looking forward, dense green bushes behind\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, side-angle medium shot looking slightly upward, <Picture 1> with her woven backpack basket scrambling energetically up massive gnarled mossy tree roots on a steep rocky hillside, reaching both arms forward and upward toward an overhanging sturdy branch, warm sunlight filtering through cliffside foliage\n---\npositive: Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, wide scenic establishing shot of a cozy rustic thatched-roof wooden stilt treehouse perched high on a mossy cliff edge beside a rushing white waterfall, a long rustic rope-lashed wooden ladder hanging down from the wooden balcony porch along the cliff roots, lush emerald forest canopy surrounding the cliff\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, tight side-angle close-up on a vertical rustic wooden ladder tied with rope, <Picture 1> seen from the side-back wearing her backpack basket, her right tan hand gripping an upper wooden rung firmly while her left hand reaches below to pull her body upward toward the wooden porch floor above, dark mossy cliff rock blurred behind the ladder\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, medium shot from inside a covered wooden stilt-house porch looking outward, <Picture 1> wearing her mango-filled backpack basket emerging up from the ladder opening at the porch edge and stepping one bare foot onto the wooden deck planks, misty green mountain canopy behind her, rustic clay pots on the right\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, medium close-up front shot on the wooden porch under a thatched roof, <Picture 1> gripping both woven shoulder straps of her heavy backpack basket at chest level with a satisfied relieved smile, about to lift the basket off her shoulders, lush green treetops in the background\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, three-quarter medium shot at an outdoor wooden counter on the treehouse porch, <Picture 1> standing behind a shallow woven tray full of ripe red mangoes on the left and a round wooden washbasin on the right where clear water pours continuously from a bamboo spout, picking up one red mango with her right hand to place it under the running water stream, blooming purple orchids beside the bamboo pipe\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, three-quarter medium close-up at the outdoor wooden wash counter, <Picture 1> leaning slightly forward and rubbing a single ripe red mango with both hands directly underneath a stream of clear water pouring from a bamboo spout into a wooden basin, sparkling water droplets splashing gently over her two hands\n---\npositive: Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, tight side-angle close-up on a rustic wooden cutting board, one single pair of tan child hands visible: the left hand steadying a whole uncut ripe red-orange mango upright on the board while the right hand rests the blade edge of a small kitchen knife at the top of the mango skin ready to slice downward, no cut pieces yet\n---\npositive: Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, high-angle close-up over a rustic wooden bowl on a wooden table, one single pair of tan child hands holding two freshly scored mango halves with golden-orange cubed flesh curved outward like a blooming hedgehog mango, poised just above the wooden bowl ready to scrape the juicy golden cubes in\n---\npositive: Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, close-up shot at a 45-degree angle of a rustic wooden bowl filled with glossy golden-orange fresh mango cubes on a wooden table, a single tan right hand entering from the top of the frame squeezing a fresh green lime wedge so tiny citrus juice droplets drip onto the glistening mango cubes\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, three-quarter medium shot on the rustic wooden balcony with a green banana leaf spread across the table, <Picture 1> sitting happily behind the table setting down the wooden bowl full of golden mango cubes with both hands, a woven basket of whole red mangoes on the right and a small colorful wild bird perched on the bamboo railing on the left\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, eye-level medium close-up on the wooden balcony, <Picture 1> holding a small spoon to her mouth after taking a big juicy bite of golden mango from the wooden bowl in front of her, eyes gently closed in pure bliss with slightly puffed cheeks and a tiny happy smile, the small colorful bird watching from the bamboo railing on the left, soft green forest bokeh behind\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, extreme wide scenic pull-back shot of a deep lush emerald mountain canyon with a winding turquoise river far below, the tiny thatched-roof wooden stilt house clinging high to the cliffside beside a white waterfall in the middle distance with <Picture 1> visible as a tiny silhouette sitting peacefully on the balcony, soft drifting valley mist, serene static loop-friendly frame"
+      ],
+      "widgets_values_named": {
+        "value": "positive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, warm nostalgic daylight, 1:1 square composition, no text, no watermark, wide low-angle establishing shot looking up at a massive ancient mango tree, <Picture 1> standing small at the bottom left near the thick gnarled trunk, gripping a very long slender bamboo pole with both hands and aiming the tip diagonally upward toward high distant branches loaded with small palm-sized ripe red-gold mangoes far above her head, clear height distance between the girl on the ground and the high fruit canopy, dappled sunlight rays filtering through dense green leaves\n---\npositive: Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, warm sunlight, 1:1 square composition, no text, no watermark, tight close-up shot of a cluster of three palm-sized ripe red-orange mangoes hanging still from a thin green leafy twig high in the tree canopy, tip of a slender bamboo pole positioned just inches below the branch ready to tap it, creamy green bokeh foliage with bright sunbeams behind, crisp cel-shaded fruit skin with morning dew droplets\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, warm daylight, 1:1 square composition, no text, no watermark, medium close-up chest-up shot from a slight high angle, <Picture 1> wearing a woven rattan backpack basket on her shoulders, looking straight up with wide eager eyes and an open excited mouth, both empty hands raised palms-up in front of her chest ready to catch a falling mango from above, soft sunlit green forest canopy blurred in background\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, warm daylight, 1:1 square composition, no text, no watermark, medium close-up chest-up shot, <Picture 1> wearing her woven rattan backpack basket, smiling brightly while holding two fresh palm-sized ripe red mangoes safely against her chest, one mango in each hand, dappled forest sunlight on her hair and shoulders, lush green foliage bokeh behind\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, low ground-level close-up tracking shot of <Picture 1>'s bare tan feet mid-stride sprinting dynamically forward along a mossy dirt forest trail toward the lower right foreground, bottom edge of her faded indigo dress and woven basket visible at top left, sun-dappled dirt path with scattered leaves\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, dynamic side-profile medium shot, <Picture 1> carrying a woven rattan backpack basket filled with red mangoes, mid-leap vaulting cleanly from left to right over a large moss-covered fallen tree trunk in a dense sunlit forest, knees tucked up, braid flying behind her, lush ferns and shafts of sunlight in background\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, low-angle close-up action shot at water level, <Picture 1>'s bare tan feet stepping firmly onto a wet mossy river boulder in the middle of a shallow clear turquoise forest stream, crisp white and cyan water splashes bursting upward around the rock, sunlit green ferns along the stream bank behind\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, wide side-view action shot across a gentle turquoise forest river, <Picture 1> wearing her mango-filled backpack basket standing poised on the front bow of a small rustic wooden rowboat gliding near the grassy riverbank, knees slightly bent ready to leap onto the mossy shore on the right, overhanging jungle vines and sunbeams hitting the water\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, eye-level front medium shot on a leaf-strewn forest floor, <Picture 1> wearing her woven backpack basket landing in a low agile crouch on both bare feet, fingertips lightly touching the dry autumn leaves on the ground for balance, confident determined smile looking forward, dense green bushes behind\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, side-angle medium shot looking slightly upward, <Picture 1> with her woven backpack basket scrambling energetically up massive gnarled mossy tree roots on a steep rocky hillside, reaching both arms forward and upward toward an overhanging sturdy branch, warm sunlight filtering through cliffside foliage\n---\npositive: Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, wide scenic establishing shot of a cozy rustic thatched-roof wooden stilt treehouse perched high on a mossy cliff edge beside a rushing white waterfall, a long rustic rope-lashed wooden ladder hanging down from the wooden balcony porch along the cliff roots, lush emerald forest canopy surrounding the cliff\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, tight side-angle close-up on a vertical rustic wooden ladder tied with rope, <Picture 1> seen from the side-back wearing her backpack basket, her right tan hand gripping an upper wooden rung firmly while her left hand reaches below to pull her body upward toward the wooden porch floor above, dark mossy cliff rock blurred behind the ladder\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, medium shot from inside a covered wooden stilt-house porch looking outward, <Picture 1> wearing her mango-filled backpack basket emerging up from the ladder opening at the porch edge and stepping one bare foot onto the wooden deck planks, misty green mountain canopy behind her, rustic clay pots on the right\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, medium close-up front shot on the wooden porch under a thatched roof, <Picture 1> gripping both woven shoulder straps of her heavy backpack basket at chest level with a satisfied relieved smile, about to lift the basket off her shoulders, lush green treetops in the background\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, three-quarter medium shot at an outdoor wooden counter on the treehouse porch, <Picture 1> standing behind a shallow woven tray full of ripe red mangoes on the left and a round wooden washbasin on the right where clear water pours continuously from a bamboo spout, picking up one red mango with her right hand to place it under the running water stream, blooming purple orchids beside the bamboo pipe\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, three-quarter medium close-up at the outdoor wooden wash counter, <Picture 1> leaning slightly forward and rubbing a single ripe red mango with both hands directly underneath a stream of clear water pouring from a bamboo spout into a wooden basin, sparkling water droplets splashing gently over her two hands\n---\npositive: Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, tight side-angle close-up on a rustic wooden cutting board, one single pair of tan child hands visible: the left hand steadying a whole uncut ripe red-orange mango upright on the board while the right hand rests the blade edge of a small kitchen knife at the top of the mango skin ready to slice downward, no cut pieces yet\n---\npositive: Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, high-angle close-up over a rustic wooden bowl on a wooden table, one single pair of tan child hands holding two freshly scored mango halves with golden-orange cubed flesh curved outward like a blooming hedgehog mango, poised just above the wooden bowl ready to scrape the juicy golden cubes in\n---\npositive: Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, close-up shot at a 45-degree angle of a rustic wooden bowl filled with glossy golden-orange fresh mango cubes on a wooden table, a single tan right hand entering from the top of the frame squeezing a fresh green lime wedge so tiny citrus juice droplets drip onto the glistening mango cubes\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, three-quarter medium shot on the rustic wooden balcony with a green banana leaf spread across the table, <Picture 1> sitting happily behind the table setting down the wooden bowl full of golden mango cubes with both hands, a woven basket of whole red mangoes on the right and a small colorful wild bird perched on the bamboo railing on the left\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, eye-level medium close-up on the wooden balcony, <Picture 1> holding a small spoon to her mouth after taking a big juicy bite of golden mango from the wooden bowl in front of her, eyes gently closed in pure bliss with slightly puffed cheeks and a tiny happy smile, the small colorful bird watching from the bamboo railing on the left, soft green forest bokeh behind\n---\npositive: <Picture 1>, Studio Ghibli style 2D hand-drawn anime, clean cel shading, soft painterly gouache background, 1:1 square composition, no text, no watermark, extreme wide scenic pull-back shot of a deep lush emerald mountain canyon with a winding turquoise river far below, the tiny thatched-roof wooden stilt house clinging high to the cliffside beside a white waterfall in the middle distance with <Picture 1> visible as a tiny silhouette sitting peacefully on the balcony, soft drifting valley mist, serene static loop-friendly frame"
+      },
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 140,
+      "type": "MarkdownNote",
+      "pos": [
+        -1880,
+        6070
+      ],
+      "size": [
+        300,
+        520
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "Note: Size Settings Reference",
+      "widgets_values": [
+        "| megapixels | Aspect | Output (multiple=32) |\n|---|---|---|\n| 0.2 | 16:9 | 608 x 352 |\n| 0.3 | 16:9 | 736 x 416 |\n| 0.4 | 16:9 | 864 x 480 |\n| 0.5 | 16:9 | 960 x 544 |\n| 0.6 | 16:9 | 1056 x 608 |\n| 0.7 | 16:9 | 1152 x 640 |\n| 0.8 | 16:9 | 1216 x 672 |\n| 0.9 | 16:9 | 1280 x 736 |\n| 0.98 | 16:9 | 1344 x 768 (official 768p) |"
+      ],
+      "widgets_values_named": {
+        "text": "| megapixels | Aspect | Output (multiple=32) |\n|---|---|---|\n| 0.2 | 16:9 | 608 x 352 |\n| 0.3 | 16:9 | 736 x 416 |\n| 0.4 | 16:9 | 864 x 480 |\n| 0.5 | 16:9 | 960 x 544 |\n| 0.6 | 16:9 | 1056 x 608 |\n| 0.7 | 16:9 | 1152 x 640 |\n| 0.8 | 16:9 | 1216 x 672 |\n| 0.9 | 16:9 | 1280 x 736 |\n| 0.98 | 16:9 | 1344 x 768 (official 768p) |"
+      },
+      "color": "#222",
+      "bgcolor": "#000"
+    },
+    {
+      "id": 141,
+      "type": "ComfySwitchNode",
+      "pos": [
+        -730,
+        4940
+      ],
+      "size": [
+        270,
+        110
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "ComfySwitchNode",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [
+        {
+          "name": "switch",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "switch"
+          },
+          "link": 290
+        },
+        {
+          "name": "on_false",
+          "shape": 7,
+          "type": "MODEL",
+          "link": 287
+        },
+        {
+          "name": "on_true",
+          "shape": 7,
+          "type": "MODEL",
+          "link": 286
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "MODEL",
+          "links": [
+            288
+          ]
+        }
+      ],
+      "title": "If/Else Switch (model)",
+      "widgets_values": [
+        false
+      ],
+      "widgets_values_named": {
+        "switch": false
+      }
+    },
+    {
+      "id": 142,
+      "type": "ComfySwitchNode",
+      "pos": [
+        -390,
+        5110
+      ],
+      "size": [
+        270,
+        110
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "ComfySwitchNode",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [
+        {
+          "name": "switch",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "switch"
+          },
+          "link": 291
+        },
+        {
+          "name": "on_false",
+          "shape": 7,
+          "type": "INT",
+          "link": 284
+        },
+        {
+          "name": "on_true",
+          "shape": 7,
+          "type": "INT",
+          "link": 283
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "INT",
+          "links": [
+            289
+          ]
+        }
+      ],
+      "title": "If/Else Switch (Steps)",
+      "widgets_values": [
+        false
+      ],
+      "widgets_values_named": {
+        "switch": false
+      }
+    },
+    {
+      "id": 143,
+      "type": "PrimitiveInt",
+      "pos": [
+        -730,
+        5090
+      ],
+      "size": [
+        270,
+        90
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "PrimitiveInt",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "INT",
+          "type": "INT",
+          "links": [
+            284
+          ]
+        }
+      ],
+      "title": "Int (Full)",
+      "widgets_values": [
+        20,
+        "fixed"
+      ],
+      "widgets_values_named": {
+        "value": 20,
+        "control_after_generate": "fixed"
+      }
+    },
+    {
+      "id": 144,
+      "type": "PrimitiveInt",
+      "pos": [
+        -750,
+        5220
+      ],
+      "size": [
+        270,
+        90
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "PrimitiveInt",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "INT",
+          "type": "INT",
+          "links": [
+            283
+          ]
+        }
+      ],
+      "title": "Int (Lightning LoRA)",
+      "widgets_values": [
+        4,
+        "fixed"
+      ],
+      "widgets_values_named": {
+        "value": 4,
+        "control_after_generate": "fixed"
+      }
+    },
+    {
+      "id": 145,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        -1490,
+        5140
+      ],
+      "size": [
+        640,
+        90
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "models": [
+          {
+            "directory": "loras",
+            "name": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 285
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            286
+          ]
+        }
+      ],
+      "widgets_values": [
+        "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+        1
+      ],
+      "widgets_values_named": {
+        "lora_name": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+        "strength_model": 1
+      }
+    },
+    {
+      "id": 146,
+      "type": "PrimitiveBoolean",
+      "pos": [
+        -1490,
+        5940
+      ],
+      "size": [
+        270,
+        70
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "PrimitiveBoolean",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "BOOLEAN",
+          "type": "BOOLEAN",
+          "links": [
+            290,
+            291
+          ]
+        }
+      ],
+      "title": "Boolean (Enable Lightning LoRA)",
+      "widgets_values": [
+        true
+      ],
+      "widgets_values_named": {
+        "value": true
+      },
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 147,
+      "type": "SaveImage",
+      "pos": [
+        349.96403094801445,
+        5630.015625
+      ],
+      "size": [
+        270,
+        58
+      ],
+      "flags": {},
+      "order": 29,
+      "mode": 0,
+      "properties": {},
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 297
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        "/xoaighibli shot"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "/xoaighibli shot"
+      }
+    },
+    {
+      "id": 149,
+      "type": "LoadPromptsFromFile //Inspire",
+      "pos": [
+        -982.461973038613,
+        6702.289132916668
+      ],
+      "size": [
+        314.972265625,
+        170
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "LoadPromptsFromFile //Inspire"
+      },
+      "inputs": [
+        {
+          "name": "text_data_opt",
+          "shape": 7,
+          "type": "STRING",
+          "link": 293
+        }
+      ],
+      "outputs": [
+        {
+          "name": "zipped_prompt",
+          "shape": 6,
+          "type": "ZIPPED_PROMPT",
+          "links": [
+            294
+          ]
+        },
+        {
+          "name": "count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "remaining_count",
+          "type": "INT",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        "example\\prompt1.txt",
+        false,
+        0,
+        0
+      ],
+      "widgets_values_named": {
+        "prompt_file": "example\\prompt1.txt",
+        "reload": false,
+        "load_cap": 0,
+        "start_index": 0
+      }
+    },
+    {
+      "id": 150,
+      "type": "UnzipPrompt //Inspire",
+      "pos": [
+        -543.7819198445052,
+        6703.610463927009
+      ],
+      "size": [
+        188.5884765625,
+        66
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "UnzipPrompt //Inspire"
+      },
+      "inputs": [
+        {
+          "name": "zipped_prompt",
+          "type": "ZIPPED_PROMPT",
+          "link": 294
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "STRING",
+          "links": [
+            295
+          ]
+        },
+        {
+          "name": "negative",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "links": null
+        }
+      ]
+    },
+    {
+      "id": 151,
+      "type": "ImageFromBatch",
+      "pos": [
+        283.0346754369318,
+        6003.850437567129
+      ],
+      "size": [
+        270,
+        82
+      ],
+      "flags": {},
+      "order": 28,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "ImageFromBatch"
+      },
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 296
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            297
+          ]
+        }
+      ],
+      "widgets_values": [
+        0,
+        1
+      ],
+      "widgets_values_named": {
+        "batch_index": 0,
+        "length": 1
+      }
+    }
+  ],
+  "links": [
+    [
+      250,
+      120,
+      0,
+      121,
+      1,
+      "VAE"
+    ],
+    [
+      251,
+      119,
+      0,
+      122,
+      1,
+      "VAE"
+    ],
+    [
+      252,
+      127,
+      0,
+      124,
+      0,
+      "MODEL"
+    ],
+    [
+      253,
+      129,
+      0,
+      125,
+      0,
+      "NOISE"
+    ],
+    [
+      254,
+      126,
+      0,
+      125,
+      1,
+      "GUIDER"
+    ],
+    [
+      255,
+      123,
+      0,
+      125,
+      2,
+      "SAMPLER"
+    ],
+    [
+      256,
+      124,
+      0,
+      125,
+      3,
+      "SIGMAS"
+    ],
+    [
+      270,
+      136,
+      0,
+      126,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      271,
+      136,
+      1,
+      125,
+      4,
+      "LATENT"
+    ],
+    [
+      280,
+      125,
+      0,
+      122,
+      0,
+      "LATENT"
+    ],
+    [
+      281,
+      125,
+      0,
+      121,
+      0,
+      "LATENT"
+    ],
+    [
+      285,
+      127,
+      0,
+      145,
+      0,
+      "MODEL"
+    ],
+    [
+      288,
+      141,
+      0,
+      126,
+      0,
+      "MODEL"
+    ],
+    [
+      289,
+      142,
+      0,
+      124,
+      1,
+      "INT"
+    ],
+    [
+      287,
+      127,
+      0,
+      141,
+      1,
+      "MODEL"
+    ],
+    [
+      286,
+      145,
+      0,
+      141,
+      2,
+      "MODEL"
+    ],
+    [
+      290,
+      146,
+      0,
+      141,
+      0,
+      "BOOLEAN"
+    ],
+    [
+      284,
+      143,
+      0,
+      142,
+      1,
+      "INT"
+    ],
+    [
+      283,
+      144,
+      0,
+      142,
+      2,
+      "INT"
+    ],
+    [
+      291,
+      146,
+      0,
+      142,
+      0,
+      "BOOLEAN"
+    ],
+    [
+      293,
+      138,
+      0,
+      149,
+      0,
+      "STRING"
+    ],
+    [
+      294,
+      149,
+      0,
+      150,
+      0,
+      "ZIPPED_PROMPT"
+    ],
+    [
+      296,
+      122,
+      0,
+      151,
+      0,
+      "IMAGE"
+    ],
+    [
+      297,
+      151,
+      0,
+      147,
+      0,
+      "IMAGE"
+    ],
+    [
+      261,
+      132,
+      0,
+      131,
+      1,
+      "FLOAT"
+    ],
+    [
+      272,
+      128,
+      0,
+      136,
+      0,
+      "CLIP"
+    ],
+    [
+      295,
+      150,
+      0,
+      136,
+      1,
+      "STRING"
+    ],
+    [
+      276,
+      115,
+      0,
+      136,
+      2,
+      "INT"
+    ],
+    [
+      277,
+      115,
+      1,
+      136,
+      3,
+      "INT"
+    ],
+    [
+      273,
+      119,
+      0,
+      136,
+      4,
+      "VAE"
+    ],
+    [
+      274,
+      120,
+      0,
+      136,
+      5,
+      "VAE"
+    ],
+    [
+      278,
+      137,
+      0,
+      136,
+      7,
+      "IMAGE"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "Models",
+      "bounding": [
+        -1520,
+        4840,
+        700,
+        990
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "Sampling",
+      "bounding": [
+        -30,
+        4840,
+        690,
+        700
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "Switch Model and Settings",
+      "bounding": [
+        -790,
+        4840,
+        730,
+        490
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "Decoding and create video",
+      "bounding": [
+        -30,
+        5570,
+        690,
+        260
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "User Inputs",
+      "bounding": [
+        -1520,
+        5860,
+        2190,
+        1090
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 6,
+      "title": "Conditioning",
+      "bounding": [
+        -790,
+        5350,
+        730,
+        480
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.5644739300537778,
+      "offset": [
+        1816.4016649653454,
+        -5108.5029787634
+      ]
+    },
+    "frontendVersion": "1.61.21",
+    "VHS_latentpreview": false,
+    "VHS_latentpreviewrate": 0,
+    "VHS_MetadataImage": true,
+    "VHS_KeepIntermediate": true
+  },
+  "version": 0.4
+}
