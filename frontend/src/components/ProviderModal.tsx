@@ -11,6 +11,8 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Video,
+  Zap,
 } from "lucide-react";
 import {
   api,
@@ -36,6 +38,13 @@ const PROVIDER_MODES: { value: ProviderMode; label: string; hint: string }[] = [
 const ENDPOINT_LABEL: Record<EndpointKind, string> = {
   llm: "LLM",
   image: "Image",
+  video: "Video",
+};
+
+const XAH_VIDEO_PRESET = {
+  providerMode: "custom_openai" as ProviderMode,
+  apiBase: "https://api.xah.io/v2",
+  model: "darlack13/Veo-3.1-Lite-720p-8s",
 };
 
 const MAX_VISIBLE_MODELS = 120;
@@ -94,6 +103,7 @@ function savedMeta(
 function buildDrafts(p: ProviderStatus): Record<EndpointKind, EndpointDraft> {
   const llm: EndpointStatus | undefined = p.endpoints?.llm;
   const img: EndpointStatus | undefined = p.endpoints?.image;
+  const vid: EndpointStatus | undefined = p.endpoints?.video;
   return {
     llm: {
       ...EMPTY_DRAFT,
@@ -111,6 +121,12 @@ function buildDrafts(p: ProviderStatus): Record<EndpointKind, EndpointDraft> {
       multiImageEdit: img?.multiImageEdit ?? p.multiImageEdit,
       maxConcurrency: img?.maxConcurrency ?? p.maxConcurrency ?? 6,
     },
+    video: {
+      ...EMPTY_DRAFT,
+      providerMode: vid?.providerMode ?? "custom_openai",
+      apiBase: vid?.apiBase ?? "",
+      model: vid?.model ?? p.videoModel ?? "darlack13/Veo-3.1-Lite-720p-8s",
+    },
   };
 }
 
@@ -119,6 +135,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
   const [drafts, setDrafts] = useState<Record<EndpointKind, EndpointDraft>>({
     llm: { ...EMPTY_DRAFT, model: "openai/gpt-4o-mini" },
     image: { ...EMPTY_DRAFT, model: "openai/gpt-image-1" },
+    video: { ...EMPTY_DRAFT, providerMode: "custom_openai", model: "darlack13/Veo-3.1-Lite-720p-8s" },
   });
   const [showKey, setShowKey] = useState(false);
   const [current, setCurrent] = useState<ProviderStatus | null>(null);
@@ -159,8 +176,13 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
         if (reqId !== reqIdRef.current) return;
         setModelsByEp((prev) => ({ ...prev, [kind]: res }));
         if (!silent) {
-          const count = kind === "image" ? res.imageModels.length : res.textModels.length;
-          toast(`Loaded ${res.total} models (${count} ${ENDPOINT_LABEL[kind]})`);
+          const count =
+            kind === "image"
+              ? res.imageModels.length
+              : kind === "video"
+                ? (res.videoModels?.length ?? 0)
+                : res.textModels.length;
+          toast(`Đã tải ${res.total} model (${count} ${ENDPOINT_LABEL[kind]})`);
         }
       } catch (e) {
         if (reqId !== reqIdRef.current) return;
@@ -234,7 +256,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
       clearStoredKey: false,
       copyKeyFrom: !hasTypedKey && srcMeta.configured ? source : null,
     });
-    toast(`Copied Base URL & Key from ${ENDPOINT_LABEL[source]}`);
+    toast(`Đã sao chép URL & Key từ ${ENDPOINT_LABEL[source]}`);
   }
 
   async function saveConfig(): Promise<ProviderStatus | null> {
@@ -242,6 +264,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
     try {
       const llmD = drafts.llm;
       const imgD = drafts.image;
+      const vidD = drafts.video;
       const res = await api.saveSettings({
         provider: {
           llm: {
@@ -264,12 +287,20 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
             multiImageEdit: imgD.multiImageEdit,
             maxConcurrency: imgD.maxConcurrency,
           },
+          video: {
+            providerMode: vidD.providerMode,
+            apiBase: vidD.apiBase.trim(),
+            apiKey: vidD.apiKey.trim() || undefined,
+            clearApiKey: vidD.clearStoredKey,
+            copyKeyFrom: vidD.apiKey.trim() ? undefined : vidD.copyKeyFrom ?? undefined,
+            model: vidD.model.trim(),
+          },
         },
       });
       setCurrent(res.provider);
       setDrafts(buildDrafts(res.provider));
       useLive.setState({ provider: res.provider });
-      toast("API settings saved (LLM / Image)");
+      toast("Đã lưu cấu hình API (LLM · Image · Video)");
       return res.provider;
     } catch (e) {
       toast((e as Error).message, { tone: "error" });
@@ -290,10 +321,19 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
     try {
       const saved = await saveConfig();
       if (!saved) return;
-      const apiKind = kind === "llm" ? "text" : "image";
+      const apiKind = kind === "llm" ? "text" : kind;
       const result = await api.testProvider(apiKind);
-      const extra = kind === "image" && result.bytes ? ` (${Math.round(result.bytes / 1024)} KB PNG)` : "";
-      setTestResult({ ok: true, message: `${ENDPOINT_LABEL[kind]} works: ${result.model}${extra}` });
+      const extra =
+        kind === "image" && result.bytes
+          ? ` (${Math.round(result.bytes / 1024)} KB PNG)`
+          : kind === "video"
+            ? result.note
+              ? ` · ${result.note}`
+              : result.modelsCount !== undefined
+                ? ` · ${result.modelsCount} model`
+                : ""
+            : "";
+      setTestResult({ ok: true, message: `${ENDPOINT_LABEL[kind]} sẵn sàng: ${result.model}${extra}` });
     } catch (e) {
       setTestResult({ ok: false, message: (e as Error).message });
     } finally {
@@ -305,6 +345,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
     if (!curModels) return [];
     if (showAllModels) return curModels.allModels;
     if (activeEp === "image") return curModels.imageModels;
+    if (activeEp === "video") return curModels.videoModels ?? [];
     return curModels.textModels;
   }, [curModels, activeEp, showAllModels]);
 
@@ -329,7 +370,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
           ? `From .env: ${curMeta.apiKeyPreview}`
           : "Not configured yet";
 
-  const otherKinds = (["llm", "image"] as EndpointKind[]).filter((k) => k !== activeEp);
+  const otherKinds = (["llm", "image", "video"] as EndpointKind[]).filter((k) => k !== activeEp);
   const modeHint = PROVIDER_MODES.find((m) => m.value === curDraft.providerMode)?.hint;
   const busy = saving || testingKind !== null;
 
@@ -337,38 +378,57 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
     <Modal
       open={open}
       onClose={onClose}
-      title="Cài đặt API (LLM · Image)"
+      title={
+        <span className={s.modalTitleRow}>
+          <PlugZap size={16} aria-hidden="true" />
+          <span>Cài đặt API</span>
+        </span>
+      }
       size="wide"
       footer={
         <div className={s.footerRow}>
           <div className={s.footerGroup}>
             <Button
               size="sm"
-              icon={activeEp === "llm" ? <PlugZap size={14} /> : <ImageIcon size={14} />}
+              icon={
+                activeEp === "llm" ? (
+                  <PlugZap size={14} aria-hidden="true" />
+                ) : activeEp === "video" ? (
+                  <Video size={14} aria-hidden="true" />
+                ) : (
+                  <ImageIcon size={14} aria-hidden="true" />
+                )
+              }
               loading={testingKind === activeEp}
               disabled={busy}
               onClick={() => void handleTest(activeEp)}
             >
-              Kiểm tra {ENDPOINT_LABEL[activeEp]}
+              Kiểm tra
             </Button>
           </div>
           <div className={s.footerGroup}>
             <Button variant="ghost" onClick={onClose}>
               Hủy
             </Button>
-            <Button variant="primary" icon={<Check size={15} />} loading={saving} disabled={testingKind !== null} onClick={handleSave}>
-              Lưu tất cả
+            <Button
+              variant="primary"
+              icon={<Check size={15} aria-hidden="true" />}
+              loading={saving}
+              disabled={testingKind !== null}
+              onClick={handleSave}
+            >
+              Lưu
             </Button>
           </div>
         </div>
       }
     >
-      {/* Top 2-Endpoint Tab Selector */}
+      {/* Top 3-Endpoint Tab Selector */}
       <div className={s.endpointTabs} role="tablist" aria-label="API Endpoints">
-        {(["llm", "image"] as EndpointKind[]).map((kind) => {
+        {(["llm", "image", "video"] as EndpointKind[]).map((kind) => {
           const meta = savedMeta(current, kind);
           const isReady = meta.configured || drafts[kind].apiKey.trim().length > 0 || drafts[kind].copyKeyFrom !== null;
-          const Icon = kind === "llm" ? MessageSquareText : ImageIcon;
+          const Icon = kind === "llm" ? MessageSquareText : kind === "video" ? Video : ImageIcon;
           return (
             <button
               key={kind}
@@ -384,8 +444,8 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
                 setShowAllModels(false);
               }}
             >
-              <span className={cx(s.statusDot, isReady && s.statusDotOn)} />
-              <Icon size={15} />
+              <span className={cx(s.statusDot, isReady && s.statusDotOn)} aria-hidden="true" />
+              <Icon size={15} aria-hidden="true" />
               <span>{ENDPOINT_LABEL[kind]}</span>
             </button>
           );
@@ -402,10 +462,23 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
           <div className={s.copyRow}>
             {otherKinds.map((src) => (
               <button key={src} type="button" className={s.copyBtn} onClick={() => copyFrom(src)}>
-                <Copy size={12} />
-                Copy from {ENDPOINT_LABEL[src]}
+                <Copy size={12} aria-hidden="true" />
+                Từ {ENDPOINT_LABEL[src]}
               </button>
             ))}
+            {activeEp === "video" && (
+              <button
+                type="button"
+                className={cx(s.copyBtn, s.presetBtn)}
+                onClick={() => {
+                  updateDraft("video", XAH_VIDEO_PRESET);
+                  toast("Đã điền preset XAH.io v2 · Veo 3.1");
+                }}
+              >
+                <Zap size={12} aria-hidden="true" />
+                XAH.io v2 · Veo 3.1
+              </button>
+            )}
           </div>
 
           <Field label="Provider mode" hint={modeHint}>
@@ -424,12 +497,16 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
 
           <Field
             label="API Base URL"
-            hint="Leave blank for official endpoints. Supports /models and /v1/models fallback."
+            hint={
+              activeEp === "video"
+                ? "Địa chỉ API Video v2, ví dụ https://api.xah.io/v2 (tự chuyển /v1 → /v2 và tải danh sách model từ /v1/models)."
+                : "Leave blank for official endpoints. Supports /models and /v1/models fallback."
+            }
           >
             <input
               className={cx(inputClass, s.monoInput)}
               type="url"
-              placeholder="https://api.example.com/v1"
+              placeholder={activeEp === "video" ? "https://api.xah.io/v2" : "https://api.example.com/v1"}
               value={curDraft.apiBase}
               onChange={(e) => updateDraft(activeEp, { apiBase: e.target.value })}
             />
@@ -477,7 +554,7 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
           <div className={s.selectedCard}>
             <span className={s.sectionTitle}>Model Configuration</span>
             {activeEp === "llm" && (
-              <Field label="LLM / Vision model ID" hint="Used for Improve prompt, Prompt nodes, video scripts & safety audit.">
+              <Field label="LLM / Vision model ID" hint="Used for Improve prompt, Prompt nodes, Video director assist & safety audit.">
                 <input
                   className={cx(inputClass, s.monoInput)}
                   placeholder="openai/gpt-4o-mini"
@@ -533,12 +610,25 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
                 </label>
               </>
             )}
+            {activeEp === "video" && (
+              <Field
+                label="Video model ID"
+                hint="Chuẩn API bất đồng bộ v2 (POST /video_generation & GET /query/video_generation/{id})."
+              >
+                <input
+                  className={cx(inputClass, s.monoInput)}
+                  placeholder="darlack13/Veo-3.1-Lite-720p-8s"
+                  value={curDraft.model}
+                  onChange={(e) => updateDraft("video", { model: e.target.value })}
+                />
+              </Field>
+            )}
           </div>
 
           <div className={s.securityNote}>
-            <KeyRound size={15} />
+            <KeyRound size={15} aria-hidden="true" />
             <span>
-              Hai API key được lưu tách biệt trong SQLite local và không bao giờ trả ngược về trình duyệt. Giọng đọc KorvaTTS chạy 100% local. MCP Server: <code>http://127.0.0.1:8989/mcp</code>.
+              Ba API key (LLM · Image · Video) được lưu tách biệt trong SQLite local và không bao giờ trả ngược về trình duyệt. MCP: <code>http://127.0.0.1:8989/mcp</code>.
             </span>
           </div>
         </div>
@@ -547,16 +637,16 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
         <div className={s.browserPanel}>
           <div className={s.sectionHead}>
             <span className={s.sectionTitle}>
-              Available {ENDPOINT_LABEL[activeEp]} Models{curModels ? ` (${filteredModels.length})` : ""}
+              {ENDPOINT_LABEL[activeEp]} Models{curModels ? ` (${filteredModels.length})` : ""}
             </span>
             <Button
               size="sm"
-              icon={<RefreshCw size={14} />}
+              icon={<RefreshCw size={14} aria-hidden="true" />}
               loading={loadingModels}
               disabled={busy}
               onClick={() => void fetchModels(activeEp, curDraft)}
             >
-              Load models
+              Tải
             </Button>
           </div>
 
@@ -576,10 +666,14 @@ export function ProviderModal({ open, initialTab, onClose }: { open: boolean; in
                 {
                   value: "filtered",
                   label: `${ENDPOINT_LABEL[activeEp]} (${
-                    activeEp === "image" ? (curModels?.imageModels.length ?? 0) : (curModels?.textModels.length ?? 0)
+                    activeEp === "image"
+                      ? (curModels?.imageModels.length ?? 0)
+                      : activeEp === "video"
+                        ? (curModels?.videoModels?.length ?? 0)
+                        : (curModels?.textModels.length ?? 0)
                   })`,
                 },
-                { value: "all", label: `All (${curModels?.allModels.length ?? 0})` },
+                { value: "all", label: `Tất cả (${curModels?.allModels.length ?? 0})` },
               ]}
             />
             <div className={s.searchWrap}>

@@ -5,9 +5,15 @@
   align-items: start;
 }
 
+.modalTitleRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .endpointTabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: var(--space-4);
 }
@@ -77,6 +83,12 @@
   border-color: var(--accent);
   color: var(--accent-soft-text);
   background: var(--accent-soft);
+}
+
+.presetBtn {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-2));
+  color: var(--text);
 }
 
 .column {
@@ -382,5 +394,16 @@
   }
   .listBox {
     height: 280px;
+  }
+}
+
+@media (max-width: 480px) {
+  .endpointTabs {
+    gap: 6px;
+  }
+  .endpointTab {
+    padding: 8px 6px;
+    font-size: 12px;
+    gap: 5px;
   }
 }

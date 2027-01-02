@@ -365,45 +365,81 @@ export function useGraph(initial: Graph) {
     [commit, setBoth],
   );
 
-  /** Arranges runnable nodes into 3 clean columns (References -> Prompt/Cutout -> Generators), keeping notes intact. */
+  /** Arranges runnable nodes into topological depth columns, keeping sticky notes untouched. */
   const autoLayout = useCallback(() => {
     const current = nodesRef.current;
     const currentEdges = edgesRef.current;
-    if (!current.some((n) => n.type !== "note")) return;
+    const runnable = current.filter((n) => n.type !== "note");
+    if (!runnable.length) return;
     commit("auto-layout");
 
-    const refRank = (t: NodeType) => (t === "kol" ? 0 : t === "product" ? 1 : 2);
+    const runnableById = new Map(runnable.map((n) => [n.id, n]));
+    const depth = new Map<string, number>();
+    const incoming = new Map<string, string[]>();
+    const indeg = new Map<string, number>();
+    for (const n of runnable) {
+      depth.set(n.id, 0);
+      incoming.set(n.id, []);
+      indeg.set(n.id, 0);
+    }
+    for (const e of currentEdges) {
+      if (!runnableById.has(e.source) || !runnableById.has(e.target)) continue;
+      incoming.get(e.target)!.push(e.source);
+      indeg.set(e.target, (indeg.get(e.target) ?? 0) + 1);
+    }
+    const queue = runnable.filter((n) => (indeg.get(n.id) ?? 0) === 0).map((n) => n.id);
+    while (queue.length) {
+      const id = queue.shift()!;
+      const curD = depth.get(id) ?? 0;
+      for (const e of currentEdges) {
+        if (e.source !== id || !runnableById.has(e.target)) continue;
+        depth.set(e.target, Math.max(depth.get(e.target) ?? 0, curD + 1));
+        const nextDeg = (indeg.get(e.target) ?? 1) - 1;
+        indeg.set(e.target, nextDeg);
+        if (nextDeg === 0) queue.push(e.target);
+      }
+    }
+
+    const typeRank = (t: NodeType) => {
+      if (t === "kol") return 0;
+      if (t === "product") return 1;
+      if (t === "image") return 2;
+      if (t === "promptPlan") return 3;
+      if (t === "generate") return 4;
+      if (t === "removeBackground") return 5;
+      if (t === "bannerOverlay") return 6;
+      if (t === "resizeCrop") return 7;
+      if (t === "video") return 8;
+      if (t === "extractFrame") return 9;
+      if (t === "stitchVideo") return 10;
+      return 11;
+    };
     const slotOf = (nodeId: string): number => {
       const edge = currentEdges.find((e) => e.target === nodeId && /^p\d+$/i.test((e.sourceHandle ?? "").trim()));
       const m = /^p(\d+)$/i.exec((edge?.sourceHandle ?? "").trim());
       return m ? Number(m[1]) : 999;
     };
 
-    const col1 = current
-      .filter((n) => n.type === "kol" || n.type === "product" || n.type === "image")
-      .sort((a, b) => refRank(a.type) - refRank(b.type) || a.position.y - b.position.y);
-    const col2 = current
-      .filter((n) => n.type === "promptPlan" || n.type === "removeBackground")
-      .sort((a, b) => (a.type === "promptPlan" ? -1 : 1) - (b.type === "promptPlan" ? -1 : 1) || a.position.y - b.position.y);
-    const col3 = current
-      .filter((n) => n.type === "generate")
-      .sort((a, b) => slotOf(a.id) - slotOf(b.id) || a.position.y - b.position.y);
+    const cols = new Map<number, FlowNode[]>();
+    for (const n of runnable) {
+      const d = depth.get(n.id) ?? 0;
+      const bucket = cols.get(d) ?? [];
+      bucket.push(n);
+      cols.set(d, bucket);
+    }
 
     const positions = new Map<string, XYPosition>();
-    const placeColumn = (items: FlowNode[], x: number) => {
-      if (!items.length) return;
-      const gap = items.length >= 4 ? 20 : 28;
+    for (const [colIdx, items] of [...cols.entries()].sort((a, b) => a[0] - b[0])) {
+      items.sort((a, b) => typeRank(a.type) - typeRank(b.type) || slotOf(a.id) - slotOf(b.id) || a.position.y - b.position.y);
+      const gap = items.length >= 4 ? 22 : 30;
       const totalHeight = items.reduce((sum, n) => sum + nodeSize(n).height, 0) + gap * (items.length - 1);
       let y = Math.round(-totalHeight / 2);
+      const x = colIdx * 360;
       for (const n of items) {
         positions.set(n.id, { x, y });
         y += nodeSize(n).height + gap;
       }
-    };
-
-    placeColumn(col1, 0);
-    placeColumn(col2, 380);
-    placeColumn(col3, 800);
+    }
 
     setBoth(
       current.map((n) => {
@@ -420,7 +456,8 @@ export function useGraph(initial: Graph) {
     const cleared = nodesRef.current.map((n) => {
       if (n.type === "image") return { ...n, data: { ...n.data, asset: null } } as FlowNode;
       if (n.type === "kol" || n.type === "product") return { ...n, data: { ...n.data, assets: [] } } as FlowNode;
-      if (n.type === "promptPlan" || n.type === "generate") return { ...n, data: { ...n.data, prompt: "" } } as FlowNode;
+      if (n.type === "promptPlan" || n.type === "generate" || n.type === "video") return { ...n, data: { ...n.data, prompt: "" } } as FlowNode;
+      if (n.type === "socialCopy") return { ...n, data: { ...n.data, brief: "" } } as FlowNode;
       return n;
     });
     setBoth(cleared, edgesRef.current);

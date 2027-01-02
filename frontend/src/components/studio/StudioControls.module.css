@@ -283,6 +283,18 @@
   color: var(--text);
 }
 
+.listRowMain {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.listRowIcon {
+  flex: none;
+  color: var(--text-3);
+}
+
 .listCopy {
   display: flex;
   flex-direction: column;

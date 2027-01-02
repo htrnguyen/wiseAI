@@ -270,7 +270,7 @@ let toastId = 0;
 export function toast(message: string, opts: { action?: ToastItem["action"]; tone?: ToastItem["tone"]; ms?: number } = {}) {
   const id = ++toastId;
   useToasts.setState((st) => ({ items: [...st.items.slice(-2), { id, message, tone: opts.tone ?? "normal", action: opts.action }] }));
-  setTimeout(() => dismissToast(id), opts.ms ?? (opts.action ? 6000 : 3500));
+  setTimeout(() => dismissToast(id), opts.ms ?? (opts.action ? 6000 : opts.tone === "error" ? 5500 : 3500));
   return id;
 }
 
@@ -283,8 +283,8 @@ export function Toaster() {
   return createPortal(
     <div className={s.toaster} aria-live="polite">
       {items.map((t) => (
-        <div key={t.id} className={cx(s.toast, t.tone === "error" && s.error)}>
-          <span>{t.message}</span>
+        <div key={t.id} role={t.tone === "error" ? "alert" : "status"} className={cx(s.toast, t.tone === "error" && s.error)}>
+          <span className={s.toastMessage}>{t.message}</span>
           {t.action && (
             <button
               type="button"
@@ -297,6 +297,14 @@ export function Toaster() {
               {t.action.label}
             </button>
           )}
+          <button
+            type="button"
+            className={s.toastClose}
+            aria-label="Đóng thông báo"
+            onClick={() => dismissToast(t.id)}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
         </div>
       ))}
     </div>,
@@ -312,7 +320,7 @@ export function Segmented<T extends string>({
   label,
 }: {
   value: T;
-  options: { value: T; label: ReactNode; title?: string }[];
+  options: { value: T; label: ReactNode; icon?: ReactNode; title?: string; ariaLabel?: string }[];
   onChange: (v: T) => void;
   label: string;
 }) {
@@ -324,10 +332,12 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={value === o.value}
+          aria-label={o.ariaLabel}
           title={o.title}
           className={cx(s.segment, value === o.value && s.on)}
           onClick={() => onChange(o.value)}
         >
+          {o.icon}
           {o.label}
         </button>
       ))}

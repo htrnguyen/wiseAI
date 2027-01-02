@@ -17,7 +17,7 @@ import {
   ThumbsUp,
   User,
 } from "lucide-react";
-import type { Aspect, SocialPlatform, Video3DAspect } from "../../lib/api";
+import type { Aspect, SocialPlatform, VideoAspect } from "../../lib/api";
 import { cx } from "../ui";
 import s from "./IPhoneSimulator.module.css";
 
@@ -47,7 +47,7 @@ export interface SocialSimulatorProps {
 export interface ReelSimulatorProps {
   mode: "reel";
   platform: ReelPlatform;
-  aspect: Video3DAspect;
+  aspect: VideoAspect;
   safeZone: boolean;
   scrollable?: boolean;
   mediaSlot: ReactNode;
@@ -70,7 +70,7 @@ const RATIO_MAP: Record<string, number> = {
   "2:3": 2 / 3,
 };
 
-function resolveRatio(aspect: Aspect | Video3DAspect, first?: SocialMediaItem): { raw: number; label: string } {
+function resolveRatio(aspect: Aspect | VideoAspect, first?: SocialMediaItem): { raw: number; label: string } {
   if (aspect === "auto") {
     if (first?.width && first?.height) {
       return { raw: first.width / first.height, label: "Auto" };
@@ -426,7 +426,7 @@ function ReelSimulator(props: ReelSimulatorProps) {
     caption = "",
     ctaText = "",
     accountName = "@wiseai.studio",
-    musicLabel = "Âm thanh gốc · KorvaTTS",
+    musicLabel = "Âm thanh gốc · WiseAI",
   } = props;
 
   const drag = useDragScroll<HTMLDivElement>(scrollable);

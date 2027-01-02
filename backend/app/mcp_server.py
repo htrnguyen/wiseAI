@@ -24,7 +24,14 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Keyword to match title, prompt, or tags"},
-                "category": {"type": "string", "description": "product | poster | editorial | social | typography | 3d | custom"},
+                "collection": {
+                    "type": "string",
+                    "description": "affiliate | sales | content | review | beauty | fashion | lifestyle",
+                },
+                "category": {
+                    "type": "string",
+                    "description": "affiliate | sales | content | review | product | poster | editorial | vlog | social | typography | 3d | custom",
+                },
                 "favorite_only": {"type": "boolean"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50},
             },
@@ -103,6 +110,7 @@ async def _call_tool(name: str, args: dict[str, Any]) -> tuple[dict[str, Any], b
         res = prompt_hub.list_prompts(
             q=str(args.get("query") or ""),
             category=str(args.get("category") or ""),
+            collection=str(args.get("collection") or ""),
             favorite_only=bool(args.get("favorite_only")),
             limit=int(args.get("limit") or 20),
         )

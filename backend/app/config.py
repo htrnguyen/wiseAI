@@ -18,7 +18,7 @@ THUMBS_DIR = APP_DIR / "thumbs"
 # Deleted images wait here for 30 days (Undo restores them).
 TRASH_DIR = APP_DIR / "trash" if os.environ.get("STUDIO_APP_DIR") else RUNTIME_DIR / "trash"
 TRASH_DAYS = 30
-VIDEO3D_DIR = APP_DIR / "video3d"
+VIDEO_JOBS_DIR = APP_DIR / "video_jobs"
 
 DEFAULT_FOLDER = _path("STUDIO_DEFAULT_FOLDER", HOME / "Pictures" / "WiseAI Studio")
 ALLOWED_ROOTS = tuple(
@@ -47,6 +47,10 @@ DEFAULT_LLM_API_KEY = os.environ.get("STUDIO_LLM_API_KEY", "").strip()
 DEFAULT_IMAGE_PROVIDER_MODE = os.environ.get("STUDIO_IMAGE_PROVIDER_MODE", "").strip()
 DEFAULT_IMAGE_API_BASE = os.environ.get("STUDIO_IMAGE_API_BASE", "").strip().rstrip("/")
 DEFAULT_IMAGE_API_KEY = os.environ.get("STUDIO_IMAGE_API_KEY", "").strip()
+DEFAULT_VIDEO_PROVIDER_MODE = os.environ.get("STUDIO_VIDEO_PROVIDER_MODE", "").strip()
+DEFAULT_VIDEO_API_BASE = os.environ.get("STUDIO_VIDEO_API_BASE", "").strip().rstrip("/")
+DEFAULT_VIDEO_API_KEY = (os.environ.get("STUDIO_VIDEO_API_KEY") or os.environ.get("XAH_API_KEY") or "").strip()
+DEFAULT_VIDEO_MODEL = (os.environ.get("STUDIO_VIDEO_MODEL") or "darlack13/Veo-3.1-Lite-720p-8s").strip()
 
 
 def _int_env(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -61,6 +65,7 @@ def _int_env(name: str, default: int, minimum: int, maximum: int) -> int:
 
 
 DEFAULT_MAX_CONCURRENCY = _int_env("STUDIO_MAX_CONCURRENCY", 6, 1, 12)
+DEFAULT_VIDEO_DURATION = _int_env("STUDIO_VIDEO_DURATION", 8, 2, 30)
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 UPLOAD_EXTENSIONS = IMAGE_EXTENSIONS | {".gif", ".bmp", ".tif", ".tiff", ".heic", ".heif"}

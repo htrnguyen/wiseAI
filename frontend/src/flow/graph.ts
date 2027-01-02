@@ -2,6 +2,8 @@
 import type { Edge, Node, XYPosition } from "@xyflow/react";
 import {
   defaultSettings,
+  type BannerOverlayNodeData,
+  type ExtractFrameNodeData,
   type GenerateNodeData,
   type Graph,
   type GraphEdge,
@@ -14,8 +16,11 @@ import {
   type NoteNodeData,
   type PromptPlanNodeData,
   type RemoveBackgroundNodeData,
+  type ResizeCropNodeData,
   type RunStatus,
-  type Video3DNodeData,
+  type SocialCopyNodeData,
+  type StitchVideoNodeData,
+  type VideoNodeData,
 } from "../lib/api";
 
 type Data<T> = T & Record<string, unknown>;
@@ -27,7 +32,12 @@ export type ProductFlowNode = Node<Data<MultiRefNodeData>, "product">;
 export type GenerateFlowNode = Node<Data<GenerateNodeData>, "generate">;
 export type RemoveBgFlowNode = Node<Data<RemoveBackgroundNodeData>, "removeBackground">;
 export type PromptPlanFlowNode = Node<Data<PromptPlanNodeData>, "promptPlan">;
-export type Video3DFlowNode = Node<Data<Video3DNodeData>, "video3d">;
+export type VideoFlowNode = Node<Data<VideoNodeData>, "video">;
+export type ExtractFrameFlowNode = Node<Data<ExtractFrameNodeData>, "extractFrame">;
+export type StitchVideoFlowNode = Node<Data<StitchVideoNodeData>, "stitchVideo">;
+export type BannerOverlayFlowNode = Node<Data<BannerOverlayNodeData>, "bannerOverlay">;
+export type ResizeCropFlowNode = Node<Data<ResizeCropNodeData>, "resizeCrop">;
+export type SocialCopyFlowNode = Node<Data<SocialCopyNodeData>, "socialCopy">;
 export type NoteFlowNode = Node<Data<NoteData>, "note">;
 export type FlowNode =
   | ImageFlowNode
@@ -36,8 +46,27 @@ export type FlowNode =
   | GenerateFlowNode
   | RemoveBgFlowNode
   | PromptPlanFlowNode
-  | Video3DFlowNode
+  | VideoFlowNode
+  | ExtractFrameFlowNode
+  | StitchVideoFlowNode
+  | BannerOverlayFlowNode
+  | ResizeCropFlowNode
+  | SocialCopyFlowNode
   | NoteFlowNode;
+
+export const VIDEO_PRODUCING_TYPES: NodeType[] = ["video", "stitchVideo"];
+export const TEXT_ONLY_NODE_TYPES: NodeType[] = ["promptPlan", "socialCopy"];
+export const WORK_NODE_TYPES: NodeType[] = [
+  "generate",
+  "removeBackground",
+  "promptPlan",
+  "video",
+  "extractFrame",
+  "stitchVideo",
+  "bannerOverlay",
+  "resizeCrop",
+  "socialCopy",
+];
 
 export const MAX_INPUTS = 10;
 export const MAX_KOL_ASSETS = 3;
@@ -51,7 +80,12 @@ const NODE_HEIGHT: Record<NodeType, number> = {
   generate: 236,
   removeBackground: 214,
   promptPlan: 280,
-  video3d: 248,
+  video: 248,
+  extractFrame: 216,
+  stitchVideo: 238,
+  bannerOverlay: 236,
+  resizeCrop: 224,
+  socialCopy: 220,
   note: 160,
 };
 
@@ -81,13 +115,18 @@ export const NOTE_COLORS: NoteColor[] = ["yellow", "blue", "green", "pink", "gra
 
 export const TYPE_LABEL: Record<NodeType, string> = {
   kol: "KOL",
-  product: "Product",
-  image: "Image",
-  promptPlan: "Prompt",
-  generate: "Generate",
-  removeBackground: "Cutout",
-  video3d: "Whiteboard Video",
-  note: "Note",
+  product: "Sản phẩm",
+  image: "Ảnh mẫu",
+  promptPlan: "Kế hoạch Prompt",
+  generate: "Tạo ảnh",
+  removeBackground: "Tách nền",
+  video: "Tạo video",
+  extractFrame: "Lấy ảnh khung",
+  stitchVideo: "Ghép video",
+  bannerOverlay: "Banner & Chữ",
+  resizeCrop: "Đa kích cỡ",
+  socialCopy: "Caption MXH",
+  note: "Ghi chú",
 };
 
 export const DEFAULT_PROMPT_FORMAT =
@@ -105,20 +144,32 @@ export function defaultData(type: NodeType): FlowNode["data"] {
   if (type === "kol" || type === "product") return { assets: [], notes: "" };
   if (type === "removeBackground") return { folder: null };
   if (type === "promptPlan") return { prompt: "", styleFormat: DEFAULT_PROMPT_FORMAT, count: 5, inputs: [] };
-  if (type === "video3d")
+  if (type === "video")
     return {
       prompt: "",
-      style: "editorial",
+      mode: "frames",
       aspect: "9:16",
       duration: 8,
-      fps: 24,
-      voice: "korva:hoang_nam",
-      bgm: "upbeat",
-      hud: false,
-      captions: false,
+      model: "",
       inputs: [],
       folder: null,
     };
+  if (type === "extractFrame") return { position: "last", inputs: [], folder: null };
+  if (type === "stitchVideo") return { ratio: "9:16", fps: 30, inputs: [], folder: null };
+  if (type === "bannerOverlay")
+    return {
+      headline: "Ưu đãi ra mắt",
+      subtext: "",
+      badge: "",
+      cta: "MUA NGAY",
+      brand: "",
+      position: "bottom",
+      theme: "dark",
+      inputs: [],
+      folder: null,
+    };
+  if (type === "resizeCrop") return { ratios: ["1:1", "4:5", "16:9", "9:16"], fit: "cover", inputs: [], folder: null };
+  if (type === "socialCopy") return { platform: "tiktok", tone: "sales", brief: "", inputs: [] };
   if (type === "note") return { text: "", color: "yellow", ...NOTE_SIZE };
   return { ...defaultSettings, prompt: "", inputs: [], autoImprove: false, folder: null };
 }
@@ -261,20 +312,32 @@ export function fromFlow(nodes: FlowNode[], edges: Edge[]): Graph {
  * Keeps every Generate node's `inputs` in line with its incoming edges: the saved order is kept,
  * sources no longer connected are dropped and new ones are appended in edge order.
  */
+const INPUT_ORDERED_TYPES = new Set<NodeType>([
+  "generate",
+  "promptPlan",
+  "video",
+  "extractFrame",
+  "stitchVideo",
+  "bannerOverlay",
+  "resizeCrop",
+  "socialCopy",
+]);
+
 export function syncInputs(nodes: FlowNode[], edges: Edge[]): FlowNode[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   return nodes.map((n) => {
-    if (n.type !== "generate" && n.type !== "promptPlan" && n.type !== "video3d") return n;
+    if (!INPUT_ORDERED_TYPES.has(n.type)) return n;
     const connected = edges
       .filter((e) => {
         if (e.target !== n.id) return false;
         const src = byId.get(e.source);
-        return !!src && src.type !== "promptPlan" && src.type !== "note";
+        return !!src && src.type !== "promptPlan" && src.type !== "socialCopy" && src.type !== "note";
       })
       .map((e) => e.source);
-    const kept = n.data.inputs.filter((i) => connected.includes(i));
+    const curInputs = (n.data as { inputs?: string[] }).inputs ?? [];
+    const kept = curInputs.filter((i) => connected.includes(i));
     const inputs = [...kept, ...connected.filter((c) => !kept.includes(c))];
-    if (inputs.length === n.data.inputs.length && inputs.every((v, i) => v === n.data.inputs[i])) return n;
+    if (inputs.length === curInputs.length && inputs.every((v, i) => v === curInputs[i])) return n;
     return { ...n, data: { ...n.data, inputs } } as FlowNode;
   });
 }
@@ -301,27 +364,44 @@ export function wouldCycle(source: string, target: string, edges: Edge[]): boole
 
 /** Why a connection is not allowed, or null when it is. */
 export function connectionProblem(source: string, target: string, nodes: FlowNode[], edges: Edge[]): string | null {
-  if (source === target) return "A node can't connect to itself";
+  if (source === target) return "Không thể tự nối một bước vào chính nó";
   const s = nodes.find((n) => n.id === source);
   const t = nodes.find((n) => n.id === target);
-  if (!s || !t) return "That node no longer exists";
-  if (s.type === "note" || t.type === "note") return "Notes don't connect to anything";
+  if (!s || !t) return "Bước này không còn tồn tại";
+  if (s.type === "note" || t.type === "note") return "Ghi chú không nối được với bước khác";
+  if (s.type === "socialCopy") return "Caption MXH là bước đầu ra cuối, không có đầu ra nối tiếp";
   if (t.type === "image" || t.type === "kol" || t.type === "product")
-    return "Reference nodes have no input — connect from them into Prompt, Generate, or Cutout";
+    return "Bước ảnh nguồn không nhận đầu vào — hãy kéo dây từ bước này sang bước tiếp theo";
   if (s.type === "promptPlan") {
-    if (t.type !== "generate" && t.type !== "video3d") return "Prompt outputs connect to Generate or 3D Video nodes";
+    if (t.type !== "generate" && t.type !== "video" && t.type !== "socialCopy")
+      return "Đầu ra Kế hoạch Prompt chỉ nối vào Tạo ảnh, Tạo video hoặc Caption MXH";
     if (t.type === "generate" && edges.some((e) => e.target === target && nodes.find((n) => n.id === e.source)?.type === "promptPlan"))
-      return "A Generate node can accept only one Prompt connection";
+      return "Mỗi bước Tạo ảnh chỉ nhận tối đa 1 Kế hoạch Prompt";
   }
-  if (edges.some((e) => e.source === source && e.target === target)) return "Already connected";
+  if (edges.some((e) => e.source === source && e.target === target)) return "Đã có dây nối này";
   const incomingImages = edges.filter((e) => {
     if (e.target !== target) return false;
     return nodes.find((n) => n.id === e.source)?.type !== "promptPlan";
   }).length;
-  if (t.type === "removeBackground" && incomingImages >= 1) return "Cutout takes one reference node — remove its connection first";
-  if (t.type === "generate" && s.type !== "promptPlan" && incomingImages >= MAX_INPUTS) return `Generate takes up to ${MAX_INPUTS} references`;
-  if (t.type === "promptPlan" && incomingImages >= MAX_INPUTS) return `Prompt takes up to ${MAX_INPUTS} reference sources`;
-  if (wouldCycle(source, target, edges)) return "That would make a loop";
+  const srcIsVideo = VIDEO_PRODUCING_TYPES.includes(s.type);
+  if (t.type === "extractFrame") {
+    if (!srcIsVideo) return "Lấy ảnh khung chỉ nhận đầu vào từ Tạo video hoặc Ghép video";
+    if (incomingImages >= 1) return "Lấy ảnh khung chỉ nhận 1 video đầu vào";
+  }
+  if (t.type === "stitchVideo" && !srcIsVideo) return "Ghép video chỉ nhận đầu vào từ Tạo video hoặc Ghép video";
+  if (t.type === "bannerOverlay") {
+    if (srcIsVideo || s.type === "promptPlan") return "Banner & Chữ chỉ nhận đầu vào là hình ảnh";
+    if (incomingImages >= 2) return "Banner & Chữ nhận tối đa 1 ảnh nền + 1 ảnh logo";
+  }
+  if (t.type === "resizeCrop") {
+    if (srcIsVideo || s.type === "promptPlan") return "Đa kích cỡ chỉ nhận đầu vào là hình ảnh";
+    if (incomingImages >= 1) return "Đa kích cỡ chỉ nhận 1 ảnh đầu vào";
+  }
+  if (t.type === "removeBackground" && incomingImages >= 1) return "Tách nền chỉ nhận 1 ảnh đầu vào — hãy gỡ dây cũ trước";
+  if (t.type === "generate" && s.type !== "promptPlan" && incomingImages >= MAX_INPUTS)
+    return `Tạo ảnh nhận tối đa ${MAX_INPUTS} nguồn ảnh`;
+  if (t.type === "promptPlan" && incomingImages >= MAX_INPUTS) return `Kế hoạch Prompt nhận tối đa ${MAX_INPUTS} nguồn ảnh`;
+  if (wouldCycle(source, target, edges)) return "Không thể nối tạo thành vòng lặp";
   return null;
 }
 
@@ -344,17 +424,17 @@ export function nodeTitle(node: { id: string; type?: string }, nodes: { id: stri
 
 /** First problem that would stop a run, with the node to select. Notes are ignored. */
 export function validate(nodes: FlowNode[], edges: Edge[]): { nodeId: string | null; message: string } | null {
-  if (!nodes.some((n) => n.type === "generate" || n.type === "removeBackground" || n.type === "promptPlan" || n.type === "video3d"))
-    return { nodeId: null, message: "Add a Generate, Cutout, Prompt, or 3D Video node" };
+  if (!nodes.some((n) => WORK_NODE_TYPES.includes(n.type)))
+    return { nodeId: null, message: "Hãy thêm ít nhất một bước xử lý (Tạo ảnh, Prompt, Tạo video, Banner, Đa kích cỡ, Caption…)" };
   const byId = new Map(nodes.map((n) => [n.id, n]));
   for (const n of nodes) {
     const title = nodeTitle(n, nodes);
-    if (n.type === "image" && !n.data.asset) return { nodeId: n.id, message: `Choose a picture for ${title}` };
+    if (n.type === "image" && !n.data.asset) return { nodeId: n.id, message: `Chọn ảnh cho ${title}` };
     if (n.type === "promptPlan") {
-      if (!n.data.prompt.trim()) return { nodeId: n.id, message: `Write a master prompt for ${title}` };
+      if (!n.data.prompt.trim()) return { nodeId: n.id, message: `Nhập mô tả gốc cho ${title}` };
       const effectiveRefs = Array.from(new Set([...inheritedRefIds(n.id, nodes, edges), ...n.data.inputs]));
       const totalRefs = effectiveRefs.reduce((sum, id) => sum + sourceAssetCount(byId.get(id)), 0);
-      if (totalRefs > MAX_INPUTS) return { nodeId: n.id, message: `${title} has ${totalRefs} reference photos (max ${MAX_INPUTS})` };
+      if (totalRefs > MAX_INPUTS) return { nodeId: n.id, message: `${title} có ${totalRefs} ảnh (tối đa ${MAX_INPUTS})` };
     }
     if (n.type === "generate") {
       const promptEdge = edges.find((e) => e.target === n.id && byId.get(e.source)?.type === "promptPlan");
@@ -365,28 +445,47 @@ export function validate(nodes: FlowNode[], edges: Edge[]): { nodeId: string | n
           const slot = match ? Number(match[1]) : 1;
           const maxCount = Math.max(1, Math.min(6, Number(source.data.count) || 5));
           if (slot > maxCount)
-            return { nodeId: source.id, message: `${title} uses Prompt ${slot}, but ${nodeTitle(source, nodes)} is set to ${maxCount}` };
+            return { nodeId: source.id, message: `${title} dùng Prompt ${slot}, nhưng ${nodeTitle(source, nodes)} chỉ xuất ${maxCount}` };
         }
       } else if (!n.data.prompt.trim()) {
-        return { nodeId: n.id, message: `Write a prompt for ${title}` };
+        return { nodeId: n.id, message: `Nhập mô tả cho ${title}` };
       }
       const effectiveRefs = Array.from(new Set([...inheritedRefIds(n.id, nodes, edges), ...n.data.inputs]));
       const totalRefs = effectiveRefs.reduce((sum, id) => sum + sourceAssetCount(byId.get(id)), 0);
-      if (totalRefs > MAX_INPUTS) return { nodeId: n.id, message: `${title} has ${totalRefs} reference photos (max ${MAX_INPUTS})` };
+      if (totalRefs > MAX_INPUTS) return { nodeId: n.id, message: `${title} có ${totalRefs} ảnh (tối đa ${MAX_INPUTS})` };
     }
     if (n.type === "removeBackground") {
       const totalRefs = edges
         .filter((e) => e.target === n.id)
         .reduce((sum, e) => sum + sourceAssetCount(byId.get(e.source)), 0);
-      if (totalRefs < 1) return { nodeId: n.id, message: `Connect a photo to ${title}` };
+      if (totalRefs < 1) return { nodeId: n.id, message: `Nối 1 ảnh vào ${title}` };
     }
-    if (n.type === "video3d") {
+    if (n.type === "video") {
       const hasPromptEdge = edges.some((e) => e.target === n.id && byId.get(e.source)?.type === "promptPlan");
       const totalRefs = edges
         .filter((e) => e.target === n.id && byId.get(e.source)?.type !== "promptPlan")
         .reduce((sum, e) => sum + sourceAssetCount(byId.get(e.source)), 0);
       if (!hasPromptEdge && !n.data.prompt.trim() && totalRefs < 1)
-        return { nodeId: n.id, message: `Write a brief or connect an image source to ${title}` };
+        return { nodeId: n.id, message: `Nhập mô tả hoặc nối ảnh vào ${title}` };
+    }
+    if (n.type === "extractFrame") {
+      const hasVideo = edges.some((e) => e.target === n.id && VIDEO_PRODUCING_TYPES.includes(byId.get(e.source)?.type ?? "note"));
+      if (!hasVideo) return { nodeId: n.id, message: `Nối 1 video vào ${title}` };
+    }
+    if (n.type === "stitchVideo") {
+      const hasVideo = edges.some((e) => e.target === n.id && VIDEO_PRODUCING_TYPES.includes(byId.get(e.source)?.type ?? "note"));
+      if (!hasVideo) return { nodeId: n.id, message: `Nối ít nhất 1 video vào ${title}` };
+    }
+    if (n.type === "bannerOverlay") {
+      if (!edges.some((e) => e.target === n.id)) return { nodeId: n.id, message: `Nối 1 ảnh nền vào ${title}` };
+    }
+    if (n.type === "resizeCrop") {
+      if (!edges.some((e) => e.target === n.id)) return { nodeId: n.id, message: `Nối 1 ảnh vào ${title}` };
+      if (!n.data.ratios?.length) return { nodeId: n.id, message: `Chọn ít nhất 1 tỷ lệ xuất cho ${title}` };
+    }
+    if (n.type === "socialCopy") {
+      const hasIn = edges.some((e) => e.target === n.id);
+      if (!hasIn && !n.data.brief.trim()) return { nodeId: n.id, message: `Nhập ghi chú hoặc nối ảnh/video vào ${title}` };
     }
   }
   return null;
@@ -420,23 +519,33 @@ export function runProgress(run: { graph: Graph; nodes: Record<string, NodeState
   if (run.total > 0) {
     let finished = 0;
     for (const n of run.graph.nodes) {
-      if (n.type !== "generate" && n.type !== "removeBackground" && n.type !== "video3d") continue;
-      const units = n.type === "generate" ? Math.max(1, (n.data as GenerateNodeData).count || 1) : 1;
+      let units = 0;
+      if (n.type === "generate") units = Math.max(1, (n.data as GenerateNodeData).count || 1);
+      else if (n.type === "resizeCrop") units = Math.max(1, Math.min(6, ((n.data as ResizeCropNodeData).ratios || []).length || 1));
+      else if (
+        n.type === "removeBackground" ||
+        n.type === "video" ||
+        n.type === "extractFrame" ||
+        n.type === "stitchVideo" ||
+        n.type === "bannerOverlay"
+      )
+        units = 1;
+      if (!units) continue;
       const state = run.nodes[n.id];
       if (state?.status === "done") finished += units;
       else if (state?.status === "running") finished += units * Math.min(1, Math.max(0, state.progress || 0));
     }
     return Math.min(1, finished / run.total);
   }
-  const plans = run.graph.nodes.filter((n) => n.type === "promptPlan");
-  if (!plans.length) return 0;
-  let finishedPlans = 0;
-  for (const n of plans) {
+  const textWork = run.graph.nodes.filter((n) => TEXT_ONLY_NODE_TYPES.includes(n.type));
+  if (!textWork.length) return 0;
+  let finishedText = 0;
+  for (const n of textWork) {
     const state = run.nodes[n.id];
-    if (state?.status === "done") finishedPlans += 1;
-    else if (state?.status === "running") finishedPlans += Math.min(1, Math.max(0, state.progress || 0));
+    if (state?.status === "done") finishedText += 1;
+    else if (state?.status === "running") finishedText += Math.min(1, Math.max(0, state.progress || 0));
   }
-  return Math.min(1, finishedPlans / plans.length);
+  return Math.min(1, finishedText / textWork.length);
 }
 
 export function nodeHeight(type: NodeType): number {
@@ -524,7 +633,7 @@ export function pasteNodes(clip: { nodes: GraphNode[]; edges: GraphEdge[] }, at:
   const minY = Math.min(...known.map((n) => n.position.y));
   const nodes = known.map((n) => {
     const data = structuredClone(n.data) as FlowNode["data"] & { inputs?: string[] };
-    if ((n.type === "generate" || n.type === "promptPlan" || n.type === "video3d") && Array.isArray(data.inputs))
+    if ((n.type === "generate" || n.type === "promptPlan" || n.type === "video") && Array.isArray(data.inputs))
       data.inputs = data.inputs.filter((i) => idMap.has(i)).map((i) => idMap.get(i)!);
     return withSize({
       id: idMap.get(n.id)!,

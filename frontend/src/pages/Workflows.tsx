@@ -7,7 +7,7 @@ import {
   FileDown,
   FileInput,
   FileUp,
-  Layers,
+  Film,
   LayoutGrid,
   MoreHorizontal,
   Pencil,
@@ -15,9 +15,10 @@ import {
   Plus,
   Scissors,
   Trash2,
+  Type,
   Workflow as WorkflowIcon,
 } from "lucide-react";
-import { api, type RunSummary, type WorkflowSummary } from "../lib/api";
+import { api, type RunSummary, type WorkflowStarter, type WorkflowSummary } from "../lib/api";
 import { useRunList } from "../lib/events";
 import { timeAgo } from "../lib/format";
 import { inTextField, isMac, shortcut } from "../lib/keys";
@@ -25,24 +26,33 @@ import { Button, Empty, IconButton, Menu, Modal, Popover, ProgressRing, Spinner,
 import { copyWorkflow, exportWorkflowFile, isWorkflowExport, jsonFileIn, readWorkflowFile } from "../flow/transfer";
 import s from "./workflows.module.css";
 
-type Starter = "social_set" | "video_3d" | "blank" | "combine" | "cutout";
-
-const STARTERS: { key: Starter; title: string; text: string; icon: typeof Plus }[] = [
+const STARTERS: { key: WorkflowStarter; title: string; text: string; icon: typeof Plus }[] = [
+  {
+    key: "ecommerce_kit",
+    title: "Bộ ảnh E-commerce (Banner + Đa kích cỡ)",
+    text: "Ảnh sản phẩm → Ảnh studio → Chèn Banner & chữ → Xuất 4 tỷ lệ (1:1, 4:5, 16:9, 9:16) + Caption Shopee.",
+    icon: Type,
+  },
+  {
+    key: "video_story",
+    title: "Video Quảng cáo 16s (2 cảnh nối tiếp)",
+    text: "KOL + Sản phẩm → Kịch bản 2 cảnh → Video #1 → Lấy ảnh cuối → Video #2 → Ghép MP4 16s + Caption TikTok.",
+    icon: Film,
+  },
   {
     key: "social_set",
     title: "Chiến dịch Social (KOL + Sản phẩm)",
-    text: "KOL (1–3) + Sản phẩm (1–5) → Prompt giữ cấu trúc → Banner 16:9 & bộ ảnh vuông 1:1.",
+    text: "KOL (1–3) + Sản phẩm (1–5) → Kế hoạch Prompt → Banner 16:9 & bộ 4 ảnh vuông 1:1.",
     icon: LayoutGrid,
   },
   {
-    key: "video_3d",
-    title: "Video Promo 3D",
-    text: "KOL + Sản phẩm → Prompt → Tạo ảnh phân cảnh → 3D Studio Motion + xuất MP4.",
+    key: "video_reel",
+    title: "Video Reel Nhanh (8 giây)",
+    text: "KOL + Sản phẩm → Prompt → Ảnh gốc → Video AI MP4 9:16.",
     icon: Clapperboard,
   },
-  { key: "combine", title: "Ghép 2 ảnh", text: "Kết hợp 2 ảnh đầu vào và mô tả thành ảnh mới.", icon: Layers },
-  { key: "cutout", title: "Tách nền & đặt cảnh", text: "Tách chủ thể ra khỏi nền rồi đặt vào bối cảnh mới.", icon: Scissors },
-  { key: "blank", title: "Trống", text: "Bắt đầu từ canvas trắng.", icon: Plus },
+  { key: "cutout", title: "Tách nền & Đặt bối cảnh", text: "Tách chủ thể ra nền trong suốt rồi đặt vào bối cảnh mới.", icon: Scissors },
+  { key: "blank", title: "Quy trình trống", text: "Tự kéo thả và nối các bước từ đầu.", icon: Plus },
 ];
 
 export function Workflows() {
@@ -80,11 +90,11 @@ export function Workflows() {
 
   /** Adds a workflow from a copy or a file, then opens it — or says so (`how`) and offers to open it. */
   const importData = useCallback(
-    async (data: unknown, how: "open" | "Pasted" | "Imported") => {
+    async (data: unknown, how: "open" | "Đã dán" | "Đã nhập") => {
       const wf = await api.importWorkflow(data);
       await refresh();
       if (how === "open") navigate(`/workflows/${wf.id}`);
-      else toast(`${how} “${wf.name}”`, { action: { label: "Open", onClick: () => navigate(`/workflows/${wf.id}`) } });
+      else toast(`${how} “${wf.name}”`, { action: { label: "Mở", onClick: () => navigate(`/workflows/${wf.id}`) } });
     },
     [refresh, navigate],
   );
@@ -100,7 +110,7 @@ export function Workflows() {
         return false;
       }
       if (!isWorkflowExport(data)) return false;
-      importData(data, "Pasted").catch((err: Error) => toast(err.message, { tone: "error" }));
+      importData(data, "Đã dán").catch((err: Error) => toast(err.message, { tone: "error" }));
       return true;
     };
     const onPaste = (e: ClipboardEvent) => {
@@ -119,7 +129,7 @@ export function Workflows() {
     };
   }, [importData]);
 
-  async function createFrom(starter: Starter) {
+  async function createFrom(starter: WorkflowStarter) {
     setStartersOpen(false);
     try {
       const wf = await api.createWorkflow({ starter });
@@ -181,11 +191,11 @@ export function Workflows() {
       if (!e.dataTransfer.files.length) return;
       e.preventDefault();
       if (!file) {
-        toast("Drop a workflow file (.studio.json) here", { tone: "error" });
+        toast("Hãy kéo thả tệp quy trình (.studio.json) vào đây", { tone: "error" });
         return;
       }
       try {
-        await importData(await readWorkflowFile(file), "Imported");
+        await importData(await readWorkflowFile(file), "Đã nhập");
       } catch (err) {
         toast((err as Error).message, { tone: "error" });
       }
@@ -211,10 +221,10 @@ export function Workflows() {
       }
       void refresh();
     }, 6000);
-    toast(`Deleted “${wf.name}”`, {
+    toast(`Đã xóa “${wf.name}”`, {
       ms: 6000,
       action: {
-        label: "Undo",
+        label: "Hoàn tác",
         onClick: () => {
           undone = true;
           clearTimeout(timer);
@@ -233,11 +243,11 @@ export function Workflows() {
           <h1 className={s.title}>Quy trình</h1>
           <p className={s.subtitle}>Nối các bước tạo ảnh thành luồng tự động — chạy nền không gián đoạn.</p>
         </div>
-        <Button icon={<FileInput size={16} />} onClick={() => setImportOpen(true)}>
+        <Button icon={<FileInput size={16} aria-hidden="true" />} onClick={() => setImportOpen(true)}>
           Nhập
         </Button>
-        <Button variant="primary" icon={<Plus size={16} />} onClick={() => setStartersOpen(true)}>
-          Quy trình mới
+        <Button variant="primary" icon={<Plus size={15} aria-hidden="true" />} onClick={() => setStartersOpen(true)}>
+          Tạo mới
         </Button>
       </div>
 
@@ -247,9 +257,9 @@ export function Workflows() {
         </div>
       ) : visible.length === 0 ? (
         <Empty
-          icon={<WorkflowIcon size={24} />}
-          title="No workflows yet"
-          text="A workflow connects images and Generate steps, so one result can feed the next. Start from one of these:"
+          icon={<WorkflowIcon size={24} aria-hidden="true" />}
+          title="Chưa có quy trình nào"
+          text="Nối các ảnh tham chiếu và bước tạo ảnh thành luồng tự động. Chọn một mẫu để bắt đầu:"
           action={
             <div className={s.emptyStarters}>
               {STARTERS.map(({ key, title, icon: Icon }) => (
@@ -352,7 +362,7 @@ function WorkflowCard({ wf, active, onOpen, onRun, onDuplicate, onCopy, onExport
             title="Open the run"
           >
             <ProgressRing size={16} stroke={2.5} value={active.progress || undefined} />
-            {active.status === "queued" ? "In queue" : `Running · ${active.done} of ${active.total}`}
+            {active.status === "queued" ? "Xếp hàng" : `Đang chạy · ${active.done}/${active.total}`}
           </button>
         )}
       </div>

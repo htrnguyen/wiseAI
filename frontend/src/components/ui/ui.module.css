@@ -267,42 +267,75 @@
 /* ---------- Toast ---------- */
 .toaster {
   position: fixed;
-  left: 50%;
-  /* Above the canvas toolbar, which sits at the bottom of the workflow editor. */
-  bottom: 92px;
+  top: 58px;
+  left: 16px;
+  right: 16px;
   z-index: 70;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--space-2);
-  transform: translateX(-50%);
   pointer-events: none;
 }
 .toast {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 44px;
-  padding: 8px 8px 8px 16px;
-  border-radius: var(--radius-full);
+  gap: var(--space-2);
+  max-width: min(560px, 100%);
+  min-height: 40px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 12px;
   /* Follows the theme: a light pill in light mode, a dark one in dark mode. */
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-lg);
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
+  line-height: 1.4;
   pointer-events: auto;
-  animation: rise 220ms var(--ease);
+  animation: toastDrop 180ms var(--ease);
 }
 .toast.error {
   background: var(--danger);
   border-color: transparent;
   color: #fff;
 }
-@keyframes rise {
+.toastMessage {
+  min-width: 0;
+  white-space: normal;
+  word-break: break-word;
+}
+.toastClose {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+  transition: opacity var(--kn-dur-fast) var(--ease), background var(--kn-dur-fast) var(--ease);
+}
+.toastClose:hover {
+  opacity: 1;
+  background: rgba(128, 128, 128, 0.16);
+}
+.toast.error .toastClose:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+@keyframes toastDrop {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(-8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
   }
 }
 .toastAction {
@@ -332,6 +365,10 @@
   border: 1px solid var(--border);
 }
 .segment {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: 26px;
   padding: 0 11px;
   border: none;
@@ -342,6 +379,9 @@
   font-weight: 560;
   white-space: nowrap;
   transition: background var(--kn-dur-fast) var(--ease), color var(--kn-dur-fast) var(--ease), box-shadow var(--kn-dur-fast) var(--ease);
+}
+.segment svg {
+  flex: none;
 }
 .segment:hover {
   color: var(--text);

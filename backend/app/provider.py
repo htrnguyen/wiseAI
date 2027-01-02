@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import aiohttp
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -30,6 +30,7 @@ MAX_INPUT_EDGE = 2048
 MAX_VISION_EDGE = 768
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 MAX_OUTPUT_BYTES = 40 * 1024 * 1024
+MAX_VIDEO_BYTES = 250 * 1024 * 1024
 MAX_MODELS_BYTES = 5 * 1024 * 1024
 REQUEST_TIMEOUT_SECONDS = 300
 MAX_TRANSIENT_RETRIES = 2
@@ -89,17 +90,23 @@ _IMAGE_MODEL_RE = re.compile(
     r"image|imagen|flux|dall|banana|seedream|ideogram|recraft|midjourney|sdxl|stable-diffusion|kling-image|kling-.*multi-image",
     re.IGNORECASE,
 )
+_VIDEO_MODEL_RE = re.compile(
+    r"veo|sora|kling(?!-image)|seedance|runway|luma|minimax|hailuo|pika|vidu|wan\d|hunyuan.*video|video",
+    re.IGNORECASE,
+)
 _NON_CHAT_RE = re.compile(r"embedding|tts|whisper|veo|sora|moderation|audio", re.IGNORECASE)
 
 
 def classify_models(model_ids: list[str]) -> dict[str, Any]:
-    """Deduplicate, sort, and categorize model IDs into image and text lists."""
+    """Deduplicate, sort, and categorize model IDs into image, video, and text lists."""
     unique = sorted({mid.strip() for mid in model_ids if isinstance(mid, str) and mid.strip()})
     image_models = [mid for mid in unique if _IMAGE_MODEL_RE.search(mid) and not _NON_CHAT_RE.search(mid)]
     image_set = set(image_models)
+    video_models = [mid for mid in unique if _VIDEO_MODEL_RE.search(mid) and mid not in image_set]
     text_models = [mid for mid in unique if mid not in image_set and not _NON_CHAT_RE.search(mid)]
     return {
         "imageModels": image_models,
+        "videoModels": video_models,
         "textModels": text_models,
         "allModels": unique,
         "total": len(unique),
@@ -132,6 +139,12 @@ class ProviderConfig:
     llm_has_stored_key: bool = False
     llm_has_env_key: bool = False
     image_fallback_model: str = ""
+    video_mode: ProviderMode = "custom_openai"
+    video_api_base: str = ""
+    video_api_key: str = ""
+    video_model: str = config.DEFAULT_VIDEO_MODEL
+    video_has_stored_key: bool = False
+    video_has_env_key: bool = False
 
 
 def _import_litellm() -> Any:
@@ -278,7 +291,7 @@ def _normalize_mode(raw: Any, fallback: ProviderMode = "auto") -> ProviderMode:
 
 
 def load_provider_config() -> ProviderConfig:
-    """Merge SQLite UI settings (3-endpoint llm/image/tts + legacy flat keys) over env defaults."""
+    """Merge SQLite UI settings (3-endpoint llm/image/video + legacy flat keys) over env defaults."""
     stored = _stored_settings()
     legacy_mode = _normalize_mode(stored.get("providerMode") or config.DEFAULT_PROVIDER_MODE or "auto")
     legacy_base = str(stored.get("apiBase") or "").strip().rstrip("/") if "apiBase" in stored else config.DEFAULT_API_BASE
@@ -286,8 +299,10 @@ def load_provider_config() -> ProviderConfig:
 
     raw_img_sub = stored.get("image")
     raw_llm_sub = stored.get("llm")
+    raw_video_sub = stored.get("video")
     img_sub: dict[str, Any] = raw_img_sub if isinstance(raw_img_sub, dict) else {}
     llm_sub: dict[str, Any] = raw_llm_sub if isinstance(raw_llm_sub, dict) else {}
+    video_sub: dict[str, Any] = raw_video_sub if isinstance(raw_video_sub, dict) else {}
 
     img_env_mode = _normalize_mode(config.DEFAULT_IMAGE_PROVIDER_MODE, legacy_mode)
     img_mode = _normalize_mode(img_sub.get("providerMode") or stored.get("providerMode") or img_env_mode, img_env_mode)
@@ -337,6 +352,18 @@ def load_provider_config() -> ProviderConfig:
     except (TypeError, ValueError):
         max_concurrency = config.DEFAULT_MAX_CONCURRENCY
 
+    # Video endpoint stays isolated from llm/image apiBase and apiKey.
+    video_env_mode = _normalize_mode(config.DEFAULT_VIDEO_PROVIDER_MODE, "custom_openai")
+    video_mode = _normalize_mode(video_sub.get("providerMode") or video_env_mode, video_env_mode)
+    if "apiBase" in video_sub:
+        video_base = str(video_sub.get("apiBase") or "").strip().rstrip("/")
+    else:
+        video_base = config.DEFAULT_VIDEO_API_BASE
+    video_stored_key = str(video_sub.get("apiKey") or "").strip()
+    video_env_key = config.DEFAULT_VIDEO_API_KEY
+    video_key = video_stored_key or video_env_key
+    video_model = str(video_sub.get("model") or stored.get("videoModel") or "").strip() or config.DEFAULT_VIDEO_MODEL
+
     return ProviderConfig(
         provider_mode=img_mode,
         api_base=img_base,
@@ -354,6 +381,12 @@ def load_provider_config() -> ProviderConfig:
         llm_has_stored_key=bool(llm_stored_key),
         llm_has_env_key=bool(llm_env_key),
         image_fallback_model=image_fallback_model,
+        video_mode=video_mode,
+        video_api_base=video_base,
+        video_api_key=video_key,
+        video_model=video_model,
+        video_has_stored_key=bool(video_stored_key),
+        video_has_env_key=bool(video_env_key),
     )
 
 
@@ -368,6 +401,8 @@ def _resolve_copy_key(source_kind: str, patch: dict[str, Any], prev_cfg: Provide
         return prev_cfg.llm_api_key
     if source_kind == "image":
         return prev_cfg.api_key
+    if source_kind == "video":
+        return prev_cfg.video_api_key
     return ""
 
 
@@ -375,7 +410,7 @@ def _apply_endpoint_patch(
     target: dict[str, Any],
     sub_patch: dict[str, Any],
     *,
-    kind: Literal["llm", "image"],
+    kind: Literal["llm", "image", "video"],
     full_patch: dict[str, Any],
     prev_cfg: ProviderConfig,
 ) -> dict[str, Any]:
@@ -391,7 +426,7 @@ def _apply_endpoint_patch(
         out["apiKey"] = ""
     elif isinstance(sub_patch.get("apiKey"), str) and str(sub_patch["apiKey"]).strip():
         out["apiKey"] = str(sub_patch["apiKey"]).strip()
-    elif isinstance(sub_patch.get("copyKeyFrom"), str) and sub_patch["copyKeyFrom"] in ("llm", "image"):
+    elif isinstance(sub_patch.get("copyKeyFrom"), str) and sub_patch["copyKeyFrom"] in ("llm", "image", "video"):
         copied = _resolve_copy_key(str(sub_patch["copyKeyFrom"]), full_patch, prev_cfg)
         if copied:
             out["apiKey"] = copied
@@ -415,11 +450,12 @@ def _apply_endpoint_patch(
 
 
 def save_provider_config(patch: dict[str, Any]) -> ProviderConfig:
-    """Persist unified 3-endpoint settings (llm, image, tts) plus legacy flat keys to SQLite."""
+    """Persist unified 3-endpoint settings (llm, image, video) plus legacy flat keys to SQLite."""
     prev_cfg = load_provider_config()
     current = dict(_stored_settings())
     img_cur = dict(current["image"]) if isinstance(current.get("image"), dict) else {}
     llm_cur = dict(current["llm"]) if isinstance(current.get("llm"), dict) else {}
+    video_cur = dict(current["video"]) if isinstance(current.get("video"), dict) else {}
 
     # Backfill sub-dicts from legacy flat keys so partial updates never wipe existing values.
     if not img_cur and (current.get("apiBase") or current.get("apiKey") or current.get("providerMode")):
@@ -493,6 +529,12 @@ def save_provider_config(patch: dict[str, Any]) -> ProviderConfig:
             current["textModel"] = model
             llm_cur["model"] = model
 
+    if "videoModel" in patch and patch["videoModel"] is not None:
+        model = str(patch["videoModel"]).strip()
+        if model:
+            current["videoModel"] = model
+            video_cur["model"] = model
+
     if "multiImageEdit" in patch and patch["multiImageEdit"] is not None:
         current["multiImageEdit"] = bool(patch["multiImageEdit"])
         img_cur["multiImageEdit"] = bool(patch["multiImageEdit"])
@@ -533,20 +575,27 @@ def save_provider_config(patch: dict[str, Any]) -> ProviderConfig:
         if patch["llm"].get("clearApiKey"):
             current.pop("apiKey", None)
 
+    if isinstance(patch.get("video"), dict):
+        video_cur = _apply_endpoint_patch(video_cur, patch["video"], kind="video", full_patch=patch, prev_cfg=prev_cfg)
+        if "model" in video_cur:
+            current["videoModel"] = video_cur["model"]
+
     if img_cur:
         current["image"] = img_cur
     if llm_cur:
         current["llm"] = llm_cur
+    if video_cur:
+        current["video"] = video_cur
 
     db.set_setting("provider", current)
     return load_provider_config()
 
 
 def public_status(cfg: ProviderConfig | None = None) -> dict[str, Any]:
-    """Safe, non-secret status object (legacy flat fields + structured 2-endpoint map)."""
+    """Safe, non-secret status object (legacy flat fields + structured 3-endpoint map)."""
     active = cfg or load_provider_config()
     return {
-        "configured": bool(active.api_key or active.llm_api_key),
+        "configured": bool(active.api_key or active.llm_api_key or active.video_api_key),
         "hasStoredKey": active.has_stored_key,
         "hasEnvKey": active.has_env_key,
         "apiKeyPreview": mask_api_key(active.api_key),
@@ -556,6 +605,7 @@ def public_status(cfg: ProviderConfig | None = None) -> dict[str, Any]:
         "imageEditModel": active.image_edit_model,
         "imageFallbackModel": active.image_fallback_model,
         "textModel": active.text_model,
+        "videoModel": active.video_model,
         "multiImageEdit": active.multi_image_edit,
         "maxConcurrency": active.max_concurrency,
         "endpoints": {
@@ -580,6 +630,15 @@ def public_status(cfg: ProviderConfig | None = None) -> dict[str, Any]:
                 "fallbackModel": active.image_fallback_model,
                 "multiImageEdit": active.multi_image_edit,
                 "maxConcurrency": active.max_concurrency,
+            },
+            "video": {
+                "configured": bool(active.video_api_key and active.video_api_base),
+                "hasStoredKey": active.video_has_stored_key,
+                "hasEnvKey": active.video_has_env_key,
+                "apiKeyPreview": mask_api_key(active.video_api_key),
+                "providerMode": active.video_mode,
+                "apiBase": active.video_api_base,
+                "model": active.video_model,
             },
         },
     }
@@ -772,6 +831,337 @@ def _extract_attr_or_key(obj: Any, key: str) -> Any:
     return getattr(obj, key, None)
 
 
+_VIDEO_MODEL_DURATION_RE = re.compile(r"(?:^|[-_/])(\d{1,2})s$", re.IGNORECASE)
+_VIDEO_NEGATIVE_SECTION_RE = re.compile(
+    r"\b(?:negative\s+constraints(?:\s*\([^)]*\))?|negative\s+prompt)\s*:",
+    re.IGNORECASE,
+)
+_VIDEO_PROMPT_COMPACT_THRESHOLD = 3800
+_VIDEO_PROMPT_COMPACT_TIERS = (3600, 1800)
+
+
+def _model_fixed_duration(model: str) -> int | None:
+    match = _VIDEO_MODEL_DURATION_RE.search(model.strip())
+    if not match:
+        return None
+    val = int(match.group(1))
+    return val if 2 <= val <= 30 else None
+
+
+def _compact_video_prompt(text: str, max_chars: int) -> str:
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    neg_match = _VIDEO_NEGATIVE_SECTION_RE.search(cleaned)
+    if neg_match and neg_match.start() >= 200:
+        trimmed = cleaned[: neg_match.start()].rstrip(" .;,:-")
+        if len(trimmed) <= max_chars:
+            return trimmed
+        cleaned = trimmed
+    head = cleaned[:max_chars]
+    min_cut = int(max_chars * 0.72)
+    best_idx = -1
+    best_sep = ""
+    for sep in (". ", "! ", "? ", "; "):
+        pos = head.rfind(sep)
+        if pos >= min_cut and pos > best_idx:
+            best_idx = pos
+            best_sep = sep
+    if best_idx >= min_cut:
+        if best_sep == "; ":
+            return head[:best_idx].rstrip(" .;,:-")
+        return head[: best_idx + 1].strip()
+    space_idx = head.rfind(" ")
+    if space_idx >= min_cut:
+        return head[:space_idx].rstrip(" .;,:-")
+    return head.rstrip(" .;,:-") or cleaned[:max_chars]
+
+
+def _origin_of(url: str) -> str:
+    parsed = urlsplit(url.strip())
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
+
+
+def _video_base_candidates(api_base: str) -> list[str]:
+    """Return ordered API base candidates for async Video API v2 (auto-falling back /v1 -> /v2)."""
+    cleaned = api_base.strip().rstrip("/")
+    parsed = urlsplit(cleaned)
+    path = parsed.path.rstrip("/")
+    if path.endswith("/video_generation"):
+        primary = cleaned.removesuffix("/video_generation")
+    elif path.endswith(("/v2", "/v1")):
+        primary = cleaned
+    else:
+        primary = f"{cleaned}/v2"
+    bases = [primary]
+    if urlsplit(primary).path.rstrip("/").endswith("/v1"):
+        v2_fallback = f"{primary[:-3]}/v2"
+        if v2_fallback not in bases:
+            bases.append(v2_fallback)
+    return bases
+
+
+def _video_endpoint_urls(api_base: str) -> tuple[str, str, str]:
+    """Return (submit_url, poll_url_template, cancel_url_template) for an async Video API v2 gateway."""
+    base = _video_base_candidates(api_base)[0]
+    return (
+        f"{base}/video_generation",
+        f"{base}/query/video_generation/{{job_id}}",
+        f"{base}/video_generation/{{job_id}}",
+    )
+
+
+def _normalize_video_status(raw_status: Any) -> str:
+    low = str(raw_status or "").strip().lower()
+    if low in ("succeeded", "success", "completed", "complete", "done", "finished"):
+        return "succeeded"
+    if low in ("cancelled", "canceled"):
+        return "canceled"
+    if low in ("failed", "failure", "error", "rejected", "expired", "timeout", "timed_out"):
+        return "failed"
+    if low in ("running", "processing", "in_progress", "in-progress", "generating", "rendering", "preparing"):
+        return "running"
+    return "queued"
+
+
+def _valid_http_url(val: Any) -> str | None:
+    if not isinstance(val, str):
+        return None
+    s = val.strip()
+    if not s:
+        return None
+    parsed = urlsplit(s)
+    if parsed.scheme in ("http", "https") and parsed.hostname and not parsed.username and not parsed.password:
+        return s
+    return None
+
+
+def _resolve_http_url(val: Any, origin: str = "") -> str | None:
+    direct = _valid_http_url(val)
+    if direct:
+        return direct
+    if isinstance(val, str):
+        s = val.strip()
+        if origin and s.startswith("/") and not s.startswith("//"):
+            return _valid_http_url(urljoin(origin.rstrip("/") + "/", s.lstrip("/")))
+    return None
+
+
+def _extract_video_result_fields(payload: Any, *, origin: str = "") -> dict[str, Any]:
+    """Normalize heterogeneous async video gateway payloads into a stable dict."""
+
+    def _as_dict(val: Any) -> dict[str, Any]:
+        return val if isinstance(val, dict) else {}
+
+    root = _as_dict(payload)
+    task_obj = _as_dict(root.get("task"))
+    data_obj = _as_dict(root.get("data"))
+    data_task = _as_dict(data_obj.get("task"))
+    output_obj = _as_dict(root.get("output"))
+    result_obj = _as_dict(root.get("result"))
+    content_obj = _as_dict(root.get("content"))
+    root_video = _as_dict(root.get("video"))
+    task_content = _as_dict(task_obj.get("content"))
+    task_output = _as_dict(task_obj.get("output"))
+    task_result = _as_dict(task_obj.get("result"))
+    task_video = _as_dict(task_obj.get("video"))
+    task_output_video = _as_dict(task_output.get("video"))
+    task_result_video = _as_dict(task_result.get("video"))
+    data_content = _as_dict(data_obj.get("content"))
+    data_output = _as_dict(data_obj.get("output"))
+    data_result = _as_dict(data_obj.get("result"))
+    data_video = _as_dict(data_obj.get("video"))
+    data_output_video = _as_dict(data_output.get("video"))
+    data_task_content = _as_dict(data_task.get("content"))
+    data_task_output = _as_dict(data_task.get("output"))
+    output_video = _as_dict(output_obj.get("video"))
+    result_video = _as_dict(result_obj.get("video"))
+
+    def _first_str(*values: Any) -> str | None:
+        for v in values:
+            if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
+                return str(v).strip()
+        return None
+
+    id_containers = (root, task_obj, data_obj, data_task, result_obj)
+    remote_job_id = _first_str(*(c.get(k) for c in id_containers for k in ("task_id", "job_id", "id")))
+
+    raw_status = _first_str(*(c.get(k) for c in id_containers for k in ("status", "state")))
+    status = _normalize_video_status(raw_status)
+
+    raw_progress: Any = None
+    for candidate in (
+        root.get("progress"),
+        task_obj.get("progress"),
+        data_obj.get("progress"),
+        data_task.get("progress"),
+        result_obj.get("progress"),
+        output_obj.get("progress"),
+        task_output.get("progress"),
+    ):
+        if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
+            raw_progress = float(candidate)
+            break
+    if raw_progress is not None:
+        progress = max(0.0, min(1.0, raw_progress / 100.0 if raw_progress > 1.0 else raw_progress))
+    elif status == "succeeded":
+        progress = 1.0
+    elif status == "running":
+        progress = 0.5
+    else:
+        progress = 0.0
+
+    video_containers = (
+        root,
+        task_obj,
+        content_obj,
+        task_content,
+        output_obj,
+        task_output,
+        result_obj,
+        task_result,
+        root_video,
+        task_video,
+        output_video,
+        task_output_video,
+        result_video,
+        task_result_video,
+        data_obj,
+        data_task,
+        data_content,
+        data_output,
+        data_result,
+        data_video,
+        data_output_video,
+        data_task_content,
+        data_task_output,
+    )
+    video_keys = ("video_url", "file_url", "download_url", "content_url", "url")
+    video_candidates: list[Any] = [c.get(k) for c in video_containers for k in video_keys]
+
+    list_containers = (root, task_obj, data_obj, data_task, output_obj, task_output, result_obj, task_result)
+    for container in list_containers:
+        for list_key in ("videos", "files", "outputs"):
+            arr = container.get(list_key)
+            if isinstance(arr, list):
+                for item in arr:
+                    if isinstance(item, dict):
+                        nested_video_url = item.get("video_url")
+                        if isinstance(nested_video_url, dict):
+                            video_candidates.append(nested_video_url.get("url"))
+                        else:
+                            video_candidates.append(nested_video_url)
+                        video_candidates.extend(
+                            (
+                                item.get("file_url"),
+                                item.get("download_url"),
+                                item.get("content_url"),
+                                item.get("url"),
+                            )
+                        )
+                    elif isinstance(item, str):
+                        video_candidates.append(item)
+
+    video_content_types = {"video", "video_url", "file", "output_video"}
+    for container in (root, task_obj, data_obj, data_task):
+        content_arr = container.get("content")
+        if isinstance(content_arr, list):
+            for item in content_arr:
+                if not isinstance(item, dict):
+                    continue
+                item_type = str(item.get("type") or "").strip().lower()
+                has_explicit_video_key = any(k in item for k in ("video_url", "file_url", "download_url"))
+                if item_type in video_content_types or has_explicit_video_key:
+                    nested_video_url = item.get("video_url")
+                    if isinstance(nested_video_url, dict):
+                        video_candidates.append(nested_video_url.get("url"))
+                    else:
+                        video_candidates.append(nested_video_url)
+                    video_candidates.extend(
+                        (
+                            item.get("file_url"),
+                            item.get("download_url"),
+                            item.get("content_url"),
+                            item.get("url") if item_type in video_content_types else None,
+                        )
+                    )
+
+    video_url: str | None = None
+    for cand in video_candidates:
+        valid = _resolve_http_url(cand, origin=origin)
+        if valid:
+            video_url = valid
+            break
+
+    thumb_containers = (
+        root,
+        task_obj,
+        content_obj,
+        task_content,
+        output_obj,
+        task_output,
+        result_obj,
+        task_result,
+        data_obj,
+        data_task,
+        data_content,
+        data_output,
+    )
+    thumb_keys = ("cover_url", "thumbnail_url", "poster_url", "image_url", "last_frame_url")
+    thumb_url: str | None = None
+    for container in thumb_containers:
+        for tkey in thumb_keys:
+            valid = _resolve_http_url(container.get(tkey), origin=origin)
+            if valid:
+                thumb_url = valid
+                break
+        if thumb_url:
+            break
+
+    error_text: str | None = None
+    for container in id_containers:
+        for err_key in ("error", "fail_reason", "failure_reason"):
+            err_cand = container.get(err_key)
+            if isinstance(err_cand, dict):
+                msg = err_cand.get("message") or err_cand.get("detail") or err_cand.get("code")
+                if msg:
+                    error_text = str(msg).strip()
+                    break
+            elif isinstance(err_cand, str) and err_cand.strip():
+                error_text = err_cand.strip()
+                break
+        if error_text:
+            break
+    if not error_text:
+        base_resp = _as_dict(root.get("base_resp"))
+        bcode = base_resp.get("status_code")
+        if isinstance(bcode, int) and not isinstance(bcode, bool) and bcode != 0:
+            bmsg = _first_str(base_resp.get("status_msg"), base_resp.get("message"))
+            error_text = bmsg or f"Provider error (status_code={bcode})"
+            if not raw_status and not video_url:
+                status = "failed"
+    if status == "failed" and not error_text:
+        msg = _first_str(*(c.get("message") for c in (root, task_obj, data_obj, data_task)))
+        if msg:
+            error_text = msg
+
+    if video_url and not raw_status:
+        status = "succeeded"
+        progress = 1.0
+
+    return {
+        "remoteJobId": remote_job_id,
+        "status": status,
+        "remoteStatus": raw_status or status,
+        "progress": progress,
+        "videoUrl": video_url,
+        "thumbUrl": thumb_url,
+        "error": error_text,
+    }
+
+
 class ProviderClient:
     def __init__(self) -> None:
         self._session: aiohttp.ClientSession | None = None
@@ -812,8 +1202,14 @@ class ProviderClient:
             self._text_limit = None
             self._text_limit_cap = 0
 
-    def _require_config(self, kind: Literal["image", "llm"] = "image") -> ProviderConfig:
+    def _require_config(self, kind: Literal["image", "llm", "video"] = "image") -> ProviderConfig:
         cfg = load_provider_config()
+        if kind == "video":
+            if not cfg.video_api_key or not cfg.video_api_base:
+                raise ProviderError(
+                    "Video API is not configured. Open API settings → Video tab or set STUDIO_VIDEO_API_BASE and STUDIO_VIDEO_API_KEY/XAH_API_KEY."
+                )
+            return cfg
         key = cfg.llm_api_key if kind == "llm" else cfg.api_key
         if not key:
             label = "LLM" if kind == "llm" else "Image"
@@ -1496,6 +1892,10 @@ class ProviderClient:
             default_mode: ProviderMode = base_cfg.llm_mode
             default_base = base_cfg.llm_api_base
             default_key = base_cfg.llm_api_key
+        elif kind == "video":
+            default_mode = base_cfg.video_mode
+            default_base = base_cfg.video_api_base
+            default_key = base_cfg.video_api_key
         else:
             default_mode = base_cfg.provider_mode
             default_base = base_cfg.api_base
@@ -1516,7 +1916,7 @@ class ProviderClient:
 
         override_key = str(override.get("apiKey") or "").strip() if override.get("apiKey") is not None else ""
         copy_from = str(override.get("copyKeyFrom") or "").strip().lower()
-        copied_key = _resolve_copy_key(copy_from, {}, base_cfg) if copy_from in ("llm", "image") else ""
+        copied_key = _resolve_copy_key(copy_from, {}, base_cfg) if copy_from in ("llm", "image", "video") else ""
         api_key = override_key or copied_key or default_key
         if not api_key:
             raise ProviderError("No API key is configured. Enter an API key or set STUDIO_API_KEY in .env.")
@@ -1531,8 +1931,13 @@ class ProviderClient:
                 candidates.append((f"{api_base}/models", {"x-goog-api-key": api_key}))
                 candidates.append((f"{api_base}/models", {"Authorization": f"Bearer {api_key}"}))
             else:
+                parsed_base = urlsplit(api_base)
+                base_path = parsed_base.path.rstrip("/")
                 candidates.append((f"{api_base}/models", {"Authorization": f"Bearer {api_key}"}))
-                if not urlsplit(api_base).path.rstrip("/").endswith("/v1"):
+                if base_path.endswith("/v2"):
+                    origin = f"{parsed_base.scheme}://{parsed_base.netloc}"
+                    candidates.append((f"{origin}/v1/models", {"Authorization": f"Bearer {api_key}"}))
+                elif not base_path.endswith("/v1"):
                     candidates.append((f"{api_base}/v1/models", {"Authorization": f"Bearer {api_key}"}))
         elif mode == "openrouter":
             candidates.append(("https://openrouter.ai/api/v1/models", {"Authorization": f"Bearer {api_key}"}))
@@ -1640,7 +2045,339 @@ class ProviderClient:
         result["endpoint"] = used_endpoint
         return result
 
-    async def test_connection(self, kind: Literal["text", "image"] = "text") -> dict[str, Any]:
+    async def submit_video_generation(
+        self,
+        *,
+        prompt: str,
+        duration: int = 8,
+        ratio: str = "16:9",
+        model: str | None = None,
+        image_paths: list[Path] | None = None,
+    ) -> dict[str, Any]:
+        cfg = self._require_config("video")
+        used_model = (model or cfg.video_model).strip()
+        if not used_model:
+            raise ProviderError("No video model is configured.")
+        candidate_bases = _video_base_candidates(cfg.video_api_base)
+        base_prompt = prompt.strip()
+        image_items: list[dict[str, Any]] = [
+            {"type": "image_url", "image_url": {"url": _data_url(img_path, flatten=True, max_edge=1280)}}
+            for img_path in (image_paths or [])[:3]
+        ]
+
+        def _build_payload(text_val: str, dur_val: int) -> dict[str, Any]:
+            content: list[dict[str, Any]] = [{"type": "text", "text": text_val}, *image_items]
+            return {
+                "model": used_model,
+                "content": content,
+                "duration": int(dur_val),
+                "ratio": ratio,
+            }
+
+        headers = {
+            "Authorization": f"Bearer {cfg.video_api_key}",
+            "Content-Type": "application/json",
+        }
+        await self.start()
+        if self._session is None:
+            raise ProviderError("HTTP client session not initialized.")
+
+        fixed_dur = _model_fixed_duration(used_model)
+        last_err: ProviderError | None = None
+        for idx, base in enumerate(candidate_bases):
+            submit_url = f"{base}/video_generation"
+            origin = _origin_of(base)
+            cur_prompt = base_prompt
+            cur_duration = int(duration)
+            tried_compact_tiers: set[int] = set()
+            tried_fixed_dur = False
+            fallback_next_base = False
+
+            for _recovery in range(4):
+                payload = _build_payload(cur_prompt, cur_duration)
+                for attempt in range(2):
+                    try:
+                        async with self._session.post(
+                            submit_url,
+                            headers=headers,
+                            json=payload,
+                            allow_redirects=False,
+                            timeout=aiohttp.ClientTimeout(total=120, sock_connect=20),
+                        ) as response:
+                            raw = (await response.read()).decode("utf-8", errors="replace")
+                            status_code = response.status
+                    except asyncio.CancelledError:
+                        raise
+                    except (TimeoutError, aiohttp.ClientError) as error:
+                        last_err = ProviderError(f"Couldn't submit video job: {_sanitize_error_message(str(error), cfg.video_api_key)}")
+                        if attempt == 0:
+                            await asyncio.sleep(2.0)
+                            continue
+                        raise last_err from error
+
+                    if _is_transient_status(status_code) and attempt == 0:
+                        await asyncio.sleep(2.0)
+                        continue
+
+                    if status_code in (404, 405) and idx + 1 < len(candidate_bases):
+                        log.info(
+                            "Video submit route %s returned HTTP %d; retrying on %s",
+                            submit_url,
+                            status_code,
+                            f"{candidate_bases[idx + 1]}/video_generation",
+                        )
+                        fallback_next_base = True
+                        break
+
+                    try:
+                        parsed = json.loads(raw)
+                    except json.JSONDecodeError as error:
+                        if not 200 <= status_code < 300:
+                            raise ProviderError(
+                                f"Video API failed (HTTP {status_code}): {_sanitize_error_message(raw, cfg.video_api_key)}"
+                            ) from error
+                        raise ProviderError("Video API returned unreadable JSON.") from error
+
+                    fields = _extract_video_result_fields(parsed, origin=origin)
+                    if status_code == 400:
+                        detail = fields.get("error") or str(parsed)
+                        sanitized_detail = _sanitize_error_message(detail, cfg.video_api_key)
+                        log.warning(
+                            "Video API HTTP 400 on %s (model=%s, ratio=%s, duration=%ds, prompt_len=%d, images=%d): %s",
+                            submit_url,
+                            used_model,
+                            ratio,
+                            cur_duration,
+                            len(cur_prompt),
+                            len(image_items),
+                            sanitized_detail,
+                        )
+                        next_duration = cur_duration
+                        next_prompt = cur_prompt
+                        if fixed_dur is not None and not tried_fixed_dur and cur_duration != fixed_dur:
+                            next_duration = fixed_dur
+                            tried_fixed_dur = True
+                        if len(cur_prompt) > _VIDEO_PROMPT_COMPACT_THRESHOLD and _VIDEO_PROMPT_COMPACT_TIERS[0] not in tried_compact_tiers:
+                            tried_compact_tiers.add(_VIDEO_PROMPT_COMPACT_TIERS[0])
+                            next_prompt = _compact_video_prompt(cur_prompt, _VIDEO_PROMPT_COMPACT_TIERS[0])
+                        elif (
+                            next_duration == cur_duration
+                            and len(cur_prompt) > _VIDEO_PROMPT_COMPACT_TIERS[1] + 100
+                            and _VIDEO_PROMPT_COMPACT_TIERS[1] not in tried_compact_tiers
+                        ):
+                            tried_compact_tiers.add(_VIDEO_PROMPT_COMPACT_TIERS[1])
+                            next_prompt = _compact_video_prompt(cur_prompt, _VIDEO_PROMPT_COMPACT_TIERS[1])
+
+                        if next_duration != cur_duration or next_prompt != cur_prompt:
+                            log.info(
+                                "Retrying Video API after HTTP 400 with duration=%ds, prompt_len=%d (was %ds, %d)",
+                                next_duration,
+                                len(next_prompt),
+                                cur_duration,
+                                len(cur_prompt),
+                            )
+                            cur_duration = next_duration
+                            cur_prompt = next_prompt
+                            break
+                        raise ProviderError(
+                            f"Video API failed (HTTP 400): {sanitized_detail} "
+                            f"(model={used_model}, ratio={ratio}, duration={cur_duration}s, prompt={len(cur_prompt)} chars)"
+                        )
+
+                    if not 200 <= status_code < 300:
+                        detail = fields.get("error") or str(parsed)
+                        raise ProviderError(f"Video API failed (HTTP {status_code}): {_sanitize_error_message(detail, cfg.video_api_key)}")
+
+                    if fields["error"] and not fields["remoteJobId"] and not fields["videoUrl"]:
+                        raise ProviderError(f"Video API failed: {_sanitize_error_message(fields['error'], cfg.video_api_key)}")
+                    if not fields["remoteJobId"] and not fields["videoUrl"]:
+                        raise ProviderError("Video API response did not include a job ID or video URL.")
+                    return {
+                        **fields,
+                        "model": used_model,
+                        "providerBase": base,
+                    }
+
+                if fallback_next_base:
+                    break
+
+        raise last_err or ProviderError("Video API submission failed.")
+
+    async def query_video_generation(
+        self,
+        remote_job_id: str,
+        *,
+        api_base_override: str | None = None,
+    ) -> dict[str, Any]:
+        cfg = self._require_config("video")
+        base = (api_base_override or cfg.video_api_base).strip().rstrip("/")
+        candidate_bases = _video_base_candidates(base)
+        quoted_id = quote(remote_job_id.strip(), safe="")
+        headers = {"Authorization": f"Bearer {cfg.video_api_key}"}
+
+        await self.start()
+        if self._session is None:
+            raise ProviderError("HTTP client session not initialized.")
+
+        for idx, cand_base in enumerate(candidate_bases):
+            poll_url = f"{cand_base}/query/video_generation/{quoted_id}"
+            try:
+                async with self._session.get(
+                    poll_url,
+                    headers=headers,
+                    allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=45, sock_connect=15),
+                ) as response:
+                    raw = (await response.read()).decode("utf-8", errors="replace")
+                    status_code = response.status
+            except asyncio.CancelledError:
+                raise
+            except (TimeoutError, aiohttp.ClientError) as error:
+                raise ProviderError(f"Couldn't query video job: {_sanitize_error_message(str(error), cfg.video_api_key)}") from error
+
+            if status_code in (404, 405) and idx + 1 < len(candidate_bases):
+                continue
+
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError as error:
+                if not 200 <= status_code < 300:
+                    raise ProviderError(
+                        f"Video status query failed (HTTP {status_code}): {_sanitize_error_message(raw, cfg.video_api_key)}"
+                    ) from error
+                raise ProviderError("Video API returned unreadable status JSON.") from error
+
+            fields = _extract_video_result_fields(parsed, origin=_origin_of(cand_base))
+            if not 200 <= status_code < 300:
+                detail = fields.get("error") or str(parsed)
+                raise ProviderError(f"Video status query failed (HTTP {status_code}): {_sanitize_error_message(detail, cfg.video_api_key)}")
+
+            if not fields["remoteJobId"]:
+                fields["remoteJobId"] = remote_job_id
+            if fields["status"] == "succeeded" and not fields["videoUrl"] and fields["remoteJobId"]:
+                fields["videoUrl"] = f"{cand_base}/video_generation/{quote(str(fields['remoteJobId']).strip(), safe='')}/content"
+            return fields
+
+        raise ProviderError("Video status query failed: endpoint not available.")
+
+    async def cancel_video_generation(
+        self,
+        remote_job_id: str,
+        *,
+        api_base_override: str | None = None,
+    ) -> bool:
+        try:
+            cfg = self._require_config("video")
+        except ProviderError:
+            return False
+        base = (api_base_override or cfg.video_api_base).strip().rstrip("/")
+        candidate_bases = _video_base_candidates(base)
+        quoted_id = quote(remote_job_id.strip(), safe="")
+        headers = {"Authorization": f"Bearer {cfg.video_api_key}"}
+
+        try:
+            await self.start()
+            if self._session is None:
+                return False
+            for idx, cand_base in enumerate(candidate_bases):
+                cancel_url = f"{cand_base}/video_generation/{quoted_id}"
+                async with self._session.delete(
+                    cancel_url,
+                    headers=headers,
+                    allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=20, sock_connect=10),
+                ) as response:
+                    if 200 <= response.status < 300:
+                        return True
+                    if response.status in (404, 405) and idx + 1 < len(candidate_bases):
+                        continue
+                    return False
+            return False
+        except (TimeoutError, aiohttp.ClientError):
+            return False
+
+    async def download_video_to_path(
+        self,
+        url: str,
+        dest: Path,
+        *,
+        api_base_override: str | None = None,
+    ) -> Path:
+        cfg = load_provider_config()
+        allowed_host = (urlsplit(api_base_override or cfg.video_api_base).hostname or "").lower()
+        await self.start()
+        if self._session is None:
+            raise ProviderError("HTTP client session not initialized.")
+
+        current_url = url.strip()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = dest.with_suffix(f"{dest.suffix}.part")
+        try:
+            for redirect_count in range(MAX_DOWNLOAD_REDIRECTS + 1):
+                parsed = urlsplit(current_url)
+                host = (parsed.hostname or "").lower()
+                if not host or parsed.username or parsed.password:
+                    raise ProviderError("Video provider returned an unsafe video URL.")
+                if parsed.scheme == "http" and host != allowed_host:
+                    raise ProviderError("Video provider returned an insecure non-HTTPS video URL.")
+                if parsed.scheme not in ("http", "https"):
+                    raise ProviderError("Video provider returned an unsupported video URL scheme.")
+
+                headers: dict[str, str] = {}
+                if cfg.video_api_key and allowed_host and host == allowed_host:
+                    headers["Authorization"] = f"Bearer {cfg.video_api_key}"
+
+                async with self._session.get(
+                    current_url,
+                    headers=headers,
+                    allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=300, sock_connect=20),
+                ) as response:
+                    if response.status in (301, 302, 303, 307, 308):
+                        location = response.headers.get("Location")
+                        if not location or redirect_count >= MAX_DOWNLOAD_REDIRECTS:
+                            raise ProviderError(f"Couldn't download generated video (too many redirects, HTTP {response.status}).")
+                        current_url = urljoin(current_url, location)
+                        continue
+                    if not 200 <= response.status < 300:
+                        raise ProviderError(f"Couldn't download generated video (HTTP {response.status}).")
+
+                    total = 0
+                    with tmp_path.open("wb") as fh:
+                        async for chunk in response.content.iter_chunked(512 * 1024):
+                            total += len(chunk)
+                            if total > MAX_VIDEO_BYTES:
+                                raise ProviderError("Generated video exceeds the 250 MB download limit.")
+                            fh.write(chunk)
+                    if total == 0:
+                        raise ProviderError("Video provider returned an empty video file.")
+                    tmp_path.replace(dest)
+                    return dest
+            raise ProviderError("Couldn't download generated video (too many redirects).")
+        except ProviderError:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        except (TimeoutError, aiohttp.ClientError) as error:
+            tmp_path.unlink(missing_ok=True)
+            raise ProviderError(f"Couldn't download generated video: {_sanitize_error_message(str(error), cfg.video_api_key)}") from error
+
+    async def test_connection(self, kind: Literal["text", "image", "video"] = "text") -> dict[str, Any]:
+        if kind == "video":
+            cfg = self._require_config("video")
+            try:
+                res = await self.list_models({"kind": "video"})
+                return {"ok": True, "kind": "video", "model": cfg.video_model, "modelsCount": res["total"]}
+            except ProviderError as err:
+                msg = str(err)
+                if "HTTP 404" in msg or "HTTP 405" in msg:
+                    return {
+                        "ok": True,
+                        "kind": "video",
+                        "model": cfg.video_model,
+                        "note": "Gateway reachable (/models not exposed)",
+                    }
+                raise
+
         if kind == "image":
             cfg = self._require_config("image")
             images = await self.generate(

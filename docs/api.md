@@ -8,11 +8,11 @@ Request and response types match `backend/app/api.py` and `frontend/src/lib/api.
 
 | Method | Route | Description |
 |---|---|---|
-| `GET` | `/api/status` | Returns masked `provider` status (`llm`, `image` endpoints, including `image.fallbackModel` / `imageFallbackModel`) and `defaultFolder`. |
+| `GET` | `/api/status` | Returns masked `provider` status (`llm`, `image`, `video` endpoints, including `image.fallbackModel` / `imageFallbackModel` and `videoModel`) and `defaultFolder`. |
 | `GET` | `/api/settings` | Same as `/api/status`. |
-| `PUT` | `/api/settings` | Updates `defaultFolder` and/or `provider` endpoints (`llm`, `image`, including optional `image.fallbackModel` / `imageFallbackModel` used automatically when the primary image model fails on non-auth errors). Omitting `apiKey` preserves the stored key; `clearApiKey: true` resets it to `.env`. |
-| `POST` | `/api/provider/models` | Probes `/models` (with `/v1/models` fallback) using saved settings or overrides. Returns `{ endpoint, total, imageModels, textModels, allModels }`. |
-| `POST` | `/api/provider/test` | Runs a live connectivity check for `kind: "text" \| "image"`. |
+| `PUT` | `/api/settings` | Updates `defaultFolder` and/or `provider` endpoints (`llm`, `image`, `video`). The `video` endpoint stays isolated from `llm`/`image` `apiBase` and `apiKey` (supports async v2 gateways like `https://api.xah.io/v2` + `XAH_API_KEY`). Omitting `apiKey` preserves the stored key; `clearApiKey: true` resets it to `.env`. |
+| `POST` | `/api/provider/models` | Probes `/models` (with `/v1/models` fallback, including origin `/v1/models` when `apiBase` ends with `/v2`) using saved settings or overrides. Returns `{ endpoint, total, imageModels, videoModels, textModels, allModels }`. |
+| `POST` | `/api/provider/test` | Runs a connectivity check for `kind: "text" \| "image" \| "video"`. For `video`, probes `/models` (or reachability) and never submits a billable video job. |
 
 ## Quick Create & Prompt Enhance
 
@@ -28,22 +28,22 @@ Request and response types match `backend/app/api.py` and `frontend/src/lib/api.
 
 | Method | Route | Description |
 |---|---|---|
-| `GET` / `POST` | `/api/prompts` | Searches (`q`, `category`, `topic`, `mediaType`, `sourceId`, `favorite`, `hasImage`, `limit`) and returns items (favorites + visual previews first), `topics`, `visualTotal`, and `sync` settings; `POST` creates a saved raw prompt template (`prompt_templates`, including optional `previewUrl`, `mediaType`, `mediaUrl`, `topic`, `externalUrl`). |
+| `GET` / `POST` | `/api/prompts` | Searches (`q`, `collection`, `category`, `topic`, `mediaType`, `sourceId`, `favorite`, `hasImage`, `limit`) and returns items (favorites + curated commercial packs + visual previews first, each with `collections`), `collections` counts (`affiliate`, `sales`, `content`, `review`, `beauty`, `fashion`, `lifestyle` scoped to `mediaType`), `topics`, `visualTotal`, and `sync` settings; `POST` creates a saved raw prompt template (`prompt_templates`, including categories `affiliate`, `sales`, `content`, `review`, optional `previewUrl`, `mediaType`, `mediaUrl`, `topic`, `externalUrl`). |
 | `GET` / `PUT` | `/api/prompts/settings` | Reads or updates daily auto-sync settings (`autoSync`, `intervalHours` `1..168`, `lastAutoSyncAt`, `lastSummary`). |
 | `POST` | `/api/prompts/sync-all` | Synchronizes all enabled visual/public prompt sources concurrently (plus MCP sources with a configured default tool), records `lastAutoSyncAt`, and publishes an SSE `prompts` event. |
 | `PATCH` / `DELETE` | `/api/prompts/{id}` | Updates title/prompt/category/favorite or deletes a prompt template. |
-| `GET` / `POST` | `/api/prompts/sources` | Lists (masked `hasToken`) or adds external sources (`github_json`, `huggingface`, `custom_json`, `civitai`, `mcp`). Default sources include **MuseAIGen Gallery** (`awesome-muse-prompts`), **GPT-Image-2 JSONL**, **AIGC-Hackers**, **Civitai SFW (`withMeta=true`)**, and **Civitai MCP**. |
+| `GET` / `POST` | `/api/prompts/sources` | Lists (masked `hasToken`) or adds external sources (`github_json`, `huggingface`, `custom_json`, `civitai`, `prompthub_public`, `mcp`). Defaults include **MuseAIGen Gallery**, **GPT-Image-2 JSONL**, **AIGC-Hackers**, **Civitai SFW**, **PromptHub.xin Public Image Gallery**, and **Civitai MCP**. |
 | `DELETE` | `/api/prompts/sources/{id}` | Deletes a non-builtin source and its non-favorite cached prompts. |
-| `POST` | `/api/prompts/sources/{id}/sync` | Fetches and normalizes raw prompts + visual previews from GitHub JSON/JSONL, Hugging Face Datasets, Civitai SFW API (`withMeta=true`, resized `/width=520/` thumbnails, multi-page collection), or remote MCP tools while preserving user favorites. |
+| `POST` | `/api/prompts/sources/{id}/sync` | Fetches and normalizes GitHub JSON/JSONL, Hugging Face Datasets, Civitai SFW API, or remote MCP prompts. PromptHub.xin uses its public image API (up to 60 published, non-private image posts per sync; one-second spacing between pages), keeps the source author/detail URL, and hotlinks only `static.prompthub.xin` thumbnails. Favorites are preserved. |
 | `POST` | `/api/prompts/mcp/tools` | Probes a remote Streamable HTTP MCP server (`tools/list`). |
 | `POST` | `/api/prompts/remix` | Adapts a raw prompt template to the user's customization request and attached product/KOL images using the configured LLM endpoint. |
 | `POST` | `/mcp` | WiseAI Studio's local Streamable HTTP MCP Server (`initialize`, `tools/list`, `tools/call`: `wiseai_search_prompts`, `wiseai_save_prompt`, `wiseai_social_copy`, `wiseai_create_image`, `wiseai_get_run`). |
 
 ## Workflows
 
-Node types: `kol` (**KOL Reference**, 1–3 photos), `product` (**Product Reference**, 1–5 photos), `image` (**Reference Image**), `promptPlan` (**Prompt Engine**), `generate` (**Image Generator**), `removeBackground` (**Cutout**), `video3d` (**3D Video**), `note` (**Note**).
+Node types (13 total): `kol` (**KOL**, 1–3 photos), `product` (**Sản phẩm**, 1–5 photos), `image` (**Ảnh mẫu**), `promptPlan` (**Kế hoạch Prompt**), `generate` (**Tạo ảnh**), `removeBackground` (**Tách nền**), `video` (**Tạo video**), `extractFrame` (**Lấy ảnh khung** — FFmpeg), `stitchVideo` (**Ghép video** — FFmpeg), `bannerOverlay` (**Banner & Chữ** — Pillow), `resizeCrop` (**Đa kích cỡ** — Pillow), `socialCopy` (**Caption MXH** — LLM), `note` (**Ghi chú**).
 
-Starter keys for `POST /api/workflows`: `social_set`, `video_3d`, `combine`, `cutout`, `blank`.
+Starter keys for `POST /api/workflows`: `ecommerce_kit`, `video_story`, `social_set`, `video_reel`, `cutout`, `combine`, `blank`.
 
 | Method | Route | Description |
 |---|---|---|
@@ -55,7 +55,7 @@ Starter keys for `POST /api/workflows`: `social_set`, `video_3d`, `combine`, `cu
 | `POST` | `/api/workflows/{id}/duplicate` | Duplicates the workflow. |
 | `GET` | `/api/workflows/{id}/export` | Exports JSON (`"format": "wiseai-studio.workflow"`, `version: 1`, `name`, `graph`, `folder`, `assets`). |
 | `POST` | `/api/workflows/import` | Imports an exported workflow JSON (accepts legacy `"image-studio.workflow"`). |
-| `POST` | `/api/workflows/{id}/run` | Validates slots/inputs and starts a workflow run. Returns `{ runId }`. |
+| `POST` | `/api/workflows/{id}/run` | Validates slots/inputs and starts a workflow run. Accepts optional `{ fromNodeId, reuseFromRunId }` to re-run from one node downstream while reusing completed upstream outputs from a prior run. Returns `{ runId }`. |
 
 ## Runs & Events
 
@@ -67,28 +67,29 @@ Starter keys for `POST /api/workflows`: `social_set`, `video_3d`, `combine`, `cu
 | `POST` | `/api/runs/{id}/retry` | Reruns the graph (`fresh: false` reuses completed outputs; `fresh: true` regenerates everything). |
 | `DELETE` | `/api/runs/{id}` | Deletes one run (`204`). Cancels first if active. |
 | `DELETE` | `/api/runs` | Deletes all finished runs (`status NOT IN ('queued', 'running')`). Returns `{ deleted }`. |
-| `GET` | `/api/events` | Server-Sent Events stream (`provider`, `run`, `node`, `preview`, `video3d` events). |
+| `GET` | `/api/events` | Server-Sent Events stream (`provider`, `run`, `node`, `preview`, `folder`, `video_job`, `prompts` events). |
 
-## Video Studio (`Ảnh → Motion` & `3D Explainer`)
+## Video Studio (Google Flow AI Video API)
 
-Two style presets: **`editorial` (`3D Explainer` — pure-code 3D Studio Motion + topic SVGs + Stickman narrator)** and **`photo_motion` (`Ảnh → Motion` — real product/scene photos animated with 30fps Canvas camera choreography, transitions, captions, and CTA)**. Supported aspect ratios (6 even-dimension presets): **`9:16`, `3:4`, `4:5`, `1:1`, `4:3`, `16:9`**. Default frame rate: **`30 fps`**. Audio output: **`48 kHz` stereo AAC (`192k`, `-16 LUFS`)**.
+Connects to an async Video Task API v2 gateway (compatible with `https://api.xah.io/v2`: `POST /video_generation`, `GET /query/video_generation/{id}`, `GET /video_generation/{id}/content`, `DELETE /video_generation/{id}`). Gateways configured with `/v1` automatically fall back to `/v2` on HTTP 404/405, and `GET /video_generation/{id}/content` is used as a download fallback when a completed job omits an explicit `video_url`. Configured via the **API → Video** tab or `STUDIO_VIDEO_API_BASE` + `STUDIO_VIDEO_API_KEY` (or `XAH_API_KEY`) + `STUDIO_VIDEO_MODEL`. Supported ratios: **`9:16`, `3:4`, `4:5`, `1:1`, `4:3`, `16:9`**.
 
 | Method | Route | Description |
 |---|---|---|
-| `GET` | `/api/video3d/presets` | Returns `["editorial", "photo_motion"]` presets, available local `voices` (10 KorvaTTS voices + `none`), `bgmOptions`, and runtime availability (`ttsAvailable`, `playwrightAvailable`, `ffmpegAvailable`). |
-| `POST` | `/api/video3d/tts-preview` | Synthesizes a short live MP3 audition sample via local KorvaTTS (`{ voice, rate, text? }`). |
-| `GET` | `/api/video3d` | Lists saved video projects (newest updated first). |
-| `POST` | `/api/video3d` | Creates a new video project (`style`: `"editorial" \| "photo_motion"`, `aspect`: 6 ratios, `duration`, `fps` default `30`, `voice` default `"korva:hoang_nam"`, `voiceRate` default `"+0%"`, `bgm` default `"ambient"`, `hud`, `captions`). |
-| `GET` | `/api/video3d/{id}` | Returns project details, storyboard `script` (with optional `svg` for `editorial` or `sceneRole`, `imageAssetId`, `imageUrl`, `imageThumbUrl`, `imagePrompt`, `cameraMotion`, `transition`, `ctaText` for `photo_motion`), audio settings, attached `assets`, and preview/video URLs. |
-| `PATCH` | `/api/video3d/{id}` | Updates idea, style, aspect, duration, fps, voice, voiceRate, bgm, hud, assets, script, captions, or output folder. |
-| `DELETE` | `/api/video3d/{id}` | Deletes a video project and its workspace (`204`). Pass `?delete_video=true` to also delete its rendered `.mp4`. |
-| `POST` | `/api/video3d/{id}/script` | Auto-generates an editable storyboard matched to `style` (`editorial`: documentary MC + animated `svg`; `photo_motion`: `hook` → `demo` → `proof` → `cta` with `imagePrompt`, `cameraMotion`, `transition`, `ctaText`). Fetches GitHub repo metadata + README when a URL is present in `editorial` mode. |
-| `POST` | `/api/video3d/{id}/scenes/{scene_index}/image` | Assigns an existing `assetId` (`$0`) or generates a new image for 1-based `scene_index` using the Image provider and attached product reference photos. Publishes `video3d` SSE update. |
-| `POST` | `/api/video3d/{id}/scene-images` | Batch-generates scene images (`{ onlyMissing?: true, size?: "1k" \| "2k", quality?: "fast" \| "standard" \| "best" }`), publishing SSE updates per completed scene. |
-| `POST` | `/api/video3d/{id}/audio` | Uploads a custom MP3/WAV/M4A/AAC/OGG background music track (`bgm: "custom"`). |
-| `POST` | `/api/video3d/{id}/generate` | Writes the mode-appropriate workspace (`case/index.html`, `case/host.js`, `assets/*`), validates in Playwright Chromium, and generates `first_frame.png` + `preview.png` contact sheet. |
-| `POST` | `/api/video3d/{id}/render` | Checks `case/index.html` + `case/host.js`, synthesizes voiceover (SHA-256 disk-cached, ephemeral `korva_worker` batch), generates SFX + BGM, encodes `30 fps` H.264 MP4 (`CRF 19`, 2 FFmpeg threads), muxes **`48 kHz` stereo AAC (`-16 LUFS`)**, and publishes `video3d` SSE events. |
-| `GET` | `/api/video3d/{id}/scene/{file_path}` | Safely serves `case/*` and `assets/*` for the sandboxed iframe preview (`X-Frame-Options: SAMEORIGIN`). |
+| `GET` | `/api/videos/projects` | Lists video projects with `clipCount`, `coverUrl`, `timeline`, and `exportUrl`. |
+| `POST` | `/api/videos/projects` | Creates a project (`{ name?, ratio?: "16:9", folder? }`). |
+| `GET` | `/api/videos/projects/{id}` | Returns one video project. |
+| `PATCH` | `/api/videos/projects/{id}` | Updates `name`, `ratio`, `timeline` (ordered clip IDs, max 60), or `folder`. |
+| `DELETE` | `/api/videos/projects/{id}` | Deletes a project (`204`). Pass `?delete_videos=true` to also delete its MP4 clips. |
+| `POST` | `/api/videos/projects/{id}/export` | Normalizes and concatenates all local MP4 clips on `timeline` via FFmpeg into one H.264/AAC `+faststart` MP4 sequence, registers a `"video"` asset, and updates `exportUrl`. |
+| `POST` | `/api/videos/enhance-prompt` | Expands a brief video idea into a director-ready prompt using the configured LLM/vision endpoint (`{ prompt, mode?, cameraMotion?, ratio?, duration?, images? }`). |
+| `GET` | `/api/videos` | Lists AI video generation jobs (newest first; optional `?project_id=&limit=80`). |
+| `POST` | `/api/videos/generate` | Submits `{ prompt, mode?: "text" \| "frames" \| "ingredients", cameraMotion?, duration?: 8, ratio?: "16:9", model?, images?: string[], projectId?, sourceJobId?, folder? }` (`images` accepts up to 3 asset IDs). Keeps the raw prompt in DB while appending the camera cue when sending upstream; polls every 3s, downloads MP4, extracts a thumbnail via FFmpeg, registers a `"video"` asset, and publishes `video_job` SSE events. |
+| `GET` | `/api/videos/{id}` | Returns job details. Pass `?refresh=true` to force an immediate upstream status poll when active. |
+| `PATCH` | `/api/videos/{id}` | Updates `favorite` and/or `projectId`, publishing a `video_job` SSE event. |
+| `POST` | `/api/videos/{id}/extract-frame` | Extracts the `"last"` (default) or `"first"` frame of a completed local MP4 via FFmpeg, registers it as a PNG asset (`Asset`), and returns it for **Extend** (`Nối tiếp`) or **Save Frame**. |
+| `POST` | `/api/videos/{id}/poll` | Runs one immediate upstream poll and downloads the MP4 if `succeeded`. |
+| `POST` | `/api/videos/{id}/cancel` | Cancels local polling, best-effort calls `DELETE /video_generation/{remoteJobId}`, marks job `canceled`, and publishes `video_job`. |
+| `DELETE` | `/api/videos/{id}` | Removes the job from all project timelines and deletes the job record (`204`). Pass `?delete_video=true` to also delete its local `.mp4`. |
 
 ## Assets, Folders & Files
 

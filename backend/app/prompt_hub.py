@@ -21,9 +21,213 @@ log = logging.getLogger("studio.prompt_hub")
 MAX_FETCH_BYTES = 12 * 1024 * 1024
 FETCH_TIMEOUT_SECONDS = 25
 DEFAULT_SYNC_INTERVAL_HOURS = 24
-VALID_SOURCE_KINDS = {"builtin", "github_json", "huggingface", "custom_json", "civitai", "mcp"}
-VALID_CATEGORIES = ("product", "poster", "editorial", "vlog", "social", "typography", "3d", "custom", "general")
+VALID_SOURCE_KINDS = {"builtin", "github_json", "huggingface", "custom_json", "civitai", "prompthub_public", "mcp"}
+VALID_CATEGORIES = (
+    "affiliate",
+    "sales",
+    "content",
+    "review",
+    "product",
+    "poster",
+    "editorial",
+    "vlog",
+    "social",
+    "typography",
+    "3d",
+    "custom",
+    "general",
+)
 VALID_ASPECTS = {"auto", "1:1", "4:3", "3:4", "4:5", "3:2", "2:3", "16:9", "9:16"}
+
+COLLECTION_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "key": "affiliate",
+        "label": "Affiliate & KOC",
+        "categories": frozenset({"affiliate", "review", "vlog"}),
+        "topics": frozenset({"selfie-vlog-video", "boyfriend-pov-video", "transitions-outfit-change", "fashion-closeup-video"}),
+        "keywords": (
+            "affiliate",
+            "koc",
+            "kol",
+            "ugc",
+            "unbox",
+            "grwm",
+            "try-on",
+            "try on",
+            "tiktok shop",
+            "shopee",
+            "holding",
+            "pov",
+            "selfie",
+            "review",
+            "mở hộp",
+            "giỏ hàng",
+            "phối đồ",
+        ),
+    },
+    {
+        "key": "sales",
+        "label": "Bán hàng & Ads",
+        "categories": frozenset({"sales", "product", "poster"}),
+        "topics": frozenset(),
+        "keywords": (
+            "banner",
+            "poster",
+            "flash sale",
+            "sale",
+            "promo",
+            "billboard",
+            "campaign",
+            "ads",
+            "commercial",
+            "e-commerce",
+            "ecommerce",
+            "shopee",
+            "lazada",
+            "tiktok shop",
+            "product",
+            "packaging",
+            "combo",
+            "bundle",
+            "podium",
+            "flagship",
+            "bán hàng",
+            "ưu đãi",
+            "chốt đơn",
+        ),
+    },
+    {
+        "key": "content",
+        "label": "Làm Content",
+        "categories": frozenset({"content", "social", "editorial", "typography"}),
+        "topics": frozenset({"transitions-outfit-change", "cinematic-story-drama", "80s-90s-retro-video", "dance-choreography"}),
+        "keywords": (
+            "hook",
+            "viral",
+            "carousel",
+            "before",
+            "after",
+            "storytelling",
+            "thumbnail",
+            "threads",
+            "transition",
+            "day in the life",
+            "magazine",
+            "infographic",
+            "content",
+            "biến hình",
+            "mẹo",
+            "bí quyết",
+        ),
+    },
+    {
+        "key": "review",
+        "label": "Review & Unboxing",
+        "categories": frozenset({"review"}),
+        "topics": frozenset(),
+        "keywords": (
+            "review",
+            "unbox",
+            "mở hộp",
+            "đập hộp",
+            "swatch",
+            "test chất",
+            "feedback",
+            "so sánh",
+            "comparison",
+            "before",
+            "after",
+            "close-up",
+            "closeup",
+            "pov",
+            "cận cảnh",
+        ),
+    },
+    {
+        "key": "beauty",
+        "label": "Mỹ phẩm & Làm đẹp",
+        "categories": frozenset(),
+        "topics": frozenset(),
+        "keywords": (
+            "skincare",
+            "serum",
+            "cosmetic",
+            "makeup",
+            "beauty",
+            "cream",
+            "lip",
+            "perfume",
+            "fragrance",
+            "lotion",
+            "sunscreen",
+            "mỹ phẩm",
+            "kem",
+            "son",
+            "nước hoa",
+            "da mặt",
+            "grwm",
+        ),
+    },
+    {
+        "key": "fashion",
+        "label": "Thời trang & Phối đồ",
+        "categories": frozenset(),
+        "topics": frozenset({"fashion-closeup-video", "transitions-outfit-change"}),
+        "keywords": (
+            "fashion",
+            "outfit",
+            "ootd",
+            "try-on",
+            "try on",
+            "lookbook",
+            "streetwear",
+            "dress",
+            "shirt",
+            "jacket",
+            "sneaker",
+            "shoe",
+            "bag",
+            "jewelry",
+            "watch",
+            "thời trang",
+            "quần áo",
+            "phối đồ",
+            "váy",
+            "giày",
+            "túi",
+        ),
+    },
+    {
+        "key": "lifestyle",
+        "label": "Gia dụng & F&B",
+        "categories": frozenset(),
+        "topics": frozenset(),
+        "keywords": (
+            "food",
+            "coffee",
+            "latte",
+            "drink",
+            "beverage",
+            "tea",
+            "cafe",
+            "kitchen",
+            "home",
+            "desk",
+            "gadget",
+            "tech",
+            "appliance",
+            "decor",
+            "interior",
+            "gia dụng",
+            "cà phê",
+            "đồ uống",
+            "đồ ăn",
+            "bàn làm việc",
+            "phụ kiện",
+        ),
+    },
+)
+COLLECTION_KEYS = {spec["key"] for spec in COLLECTION_SPECS}
 
 MUSE_TOPIC_CATEGORIES: dict[str, str] = {
     "selfie-vlog-video": "vlog",
@@ -82,6 +286,12 @@ DEFAULT_SOURCES: tuple[dict[str, str], ...] = (
         "name": "Civitai Public Gallery (SFW)",
         "kind": "civitai",
         "url": NEW_CIVITAI_URL,
+    },
+    {
+        "id": "prompthub-xin-gallery",
+        "name": "PromptHub.xin · Public Image Gallery",
+        "kind": "prompthub_public",
+        "url": "https://prompthub.xin/api/prompts/public",
     },
     {
         "id": "civitai-mcp",
@@ -304,6 +514,492 @@ BUILTIN_TEMPLATES: tuple[dict[str, Any], ...] = (
             "delicate floating ground shadow, ultra-clean minimalist industrial design render."
         ),
     },
+    # ---------- Affiliate & KOC (6 image + 6 video) ----------
+    {
+        "id": "tpl-aff-koc-mirror-hold",
+        "title": "KOC chụp gương cầm sản phẩm tự nhiên",
+        "category": "affiliate",
+        "aspect": "9:16",
+        "model_hint": "gpt-image-2",
+        "tags": ["affiliate", "koc", "ugc", "tiktok-shop", "mirror"],
+        "prompt": (
+            "Authentic smartphone mirror selfie of a young Vietnamese creator in a tidy sunlit bedroom, casually holding the hero product "
+            "near chest height with the label facing clearly toward the mirror, relaxed natural smile, soft linen loungewear, "
+            "warm daylight through sheer curtains, subtle phone camera grain, believable UGC affiliate style that builds instant buyer trust."
+        ),
+    },
+    {
+        "id": "tpl-aff-pov-hand-desk",
+        "title": "Góc POV tay cầm sản phẩm trên bàn sáng",
+        "category": "affiliate",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["affiliate", "pov", "ugc", "hand-holding", "review"],
+        "prompt": (
+            "Natural first-person POV photograph of a clean hand holding the hero product upright against a soft-focus minimalist wooden desk "
+            "with a notebook, ceramic mug, and dappled morning window light behind, razor-sharp packaging text, "
+            "true-to-life color, approachable authentic KOC review aesthetic optimized for Facebook and Shopee Feed."
+        ),
+    },
+    {
+        "id": "tpl-aff-tryon-outfit-ootd",
+        "title": "Thử đồ OOTD trước gương toàn thân",
+        "category": "affiliate",
+        "aspect": "9:16",
+        "model_hint": "gpt-image-2",
+        "tags": ["affiliate", "try-on", "ootd", "fashion", "phối-đồ"],
+        "prompt": (
+            "Full-body vertical try-on OOTD photo of a stylish Vietnamese model standing in front of a warm oak arched floor mirror, "
+            "soft natural window light highlighting true fabric drape, stitching, and silhouette fit, minimalist cream apartment corner "
+            "with indoor plant and neat shoe rack, crisp vertical framing leaving clean headroom for TikTok Shop cart overlay."
+        ),
+    },
+    {
+        "id": "tpl-aff-cart-hero-thumb",
+        "title": "Ảnh bìa gắn giỏ hàng TikTok Shop nổi bật",
+        "category": "affiliate",
+        "aspect": "9:16",
+        "model_hint": "gpt-image-2",
+        "tags": ["affiliate", "tiktok-shop", "giỏ-hàng", "thumbnail"],
+        "prompt": (
+            "Eye-catching vertical affiliate video cover shot featuring an expressive creator holding the product slightly forward in the foreground "
+            "with genuine excited smile, bright clean daylight room background softly blurred, crisp high-clarity product label, "
+            "generous clean upper zone for bold Vietnamese hook headline and clear lower margin above the TikTok Shop cart tag."
+        ),
+    },
+    {
+        "id": "tpl-aff-unbox-parcel-bed",
+        "title": "Đập hộp đơn hàng giao về nhà chân thực",
+        "category": "affiliate",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["affiliate", "unboxing", "mở-hộp", "ugc", "shopee"],
+        "prompt": (
+            "Overhead candid UGC photo of freshly opened delivery box on a cozy beige linen bedsheet, tissue paper parted neatly to reveal "
+            "the hero product inside alongside two small bonus accessories, natural diffused bedroom window light, "
+            "authentic everyday buyer feeling without overly glossy studio polish, sharp packaging readability."
+        ),
+    },
+    {
+        "id": "tpl-aff-desk-setup-haul",
+        "title": "Góc bàn làm việc khoe đồ haul công nghệ",
+        "category": "affiliate",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["affiliate", "desk", "gadget", "tech", "haul"],
+        "prompt": (
+            "Warm aesthetic home-office desk haul photograph featuring the hero gadget positioned prominently at front-center on a walnut desk mat, "
+            "soft monitor light bar glow, compact mechanical keyboard and iced coffee softly blurred behind, "
+            "natural candid creator lifestyle photography, crisp matte textures and realistic soft shadows."
+        ),
+    },
+    {
+        "id": "tpl-aff-vid-hook-3s",
+        "title": "Video Hook 3 giây cầm sản phẩm cận mặt",
+        "category": "affiliate",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["affiliate", "video", "hook", "tiktok-shop", "koc"],
+        "prompt": (
+            "Vertical 9:16 authentic handheld creator video. A cheerful young Vietnamese KOC quickly leans into frame holding the hero product "
+            "right beside her face, taps the cap gently to draw immediate attention, smiles with genuine surprise, and slowly brings the label "
+            "closer for crisp focus. Bright window light in a tidy bedroom, subtle natural camera micro-shake, true-to-life skin texture, 30fps UGC realism."
+        ),
+    },
+    {
+        "id": "tpl-aff-vid-unbox-pov",
+        "title": "Video mở hộp POV tay bóc seal mượt mà",
+        "category": "affiliate",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["affiliate", "video", "unboxing", "pov", "mở-hộp"],
+        "prompt": (
+            "Vertical 9:16 first-person POV unboxing video on a bright oak desk. Two neat hands peel the outer sleeve, lift the magnetic lid smoothly, "
+            "and pull the hero product upright into warm morning window light, tilting it slowly left and right to catch subtle material reflections "
+            "and keep the label razor-sharp. Smooth natural pacing, crisp tactile detail, authentic review feel."
+        ),
+    },
+    {
+        "id": "tpl-aff-vid-grwm-skincare",
+        "title": "Video GRWM thoa mỹ phẩm ban sáng",
+        "category": "affiliate",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["affiliate", "video", "grwm", "skincare", "beauty"],
+        "prompt": (
+            "Vertical 9:16 GRWM beauty creator clip in a bright bathroom mirror area. A young Vietnamese woman holds up the skincare bottle, "
+            "dispenses one silky drop onto her fingertips, lightly dabs it across her cheek with gentle upward motion, and turns slightly toward "
+            "the window light showing a natural healthy dewy finish. Soft airy daylight, authentic smartphone selfie aesthetic."
+        ),
+    },
+    {
+        "id": "tpl-aff-vid-tryon-spin",
+        "title": "Video thử đồ xoay nhẹ khoe form dáng",
+        "category": "affiliate",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["affiliate", "video", "try-on", "fashion", "phối-đồ"],
+        "prompt": (
+            "Vertical 9:16 fashion affiliate try-on clip inside a sunlit minimalist apartment corner. The model steps forward confidently "
+            "in the featured outfit, smooths the sleeve once, pivots into a relaxed 360-degree slow turn to show front, side drape, and back fit, "
+            "ending with a bright natural smile toward the mirror. Soft even daylight, realistic flowing fabric motion."
+        ),
+    },
+    {
+        "id": "tpl-aff-vid-demo-gadget",
+        "title": "Video test thực tế phụ kiện gia dụng / tech",
+        "category": "affiliate",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["affiliate", "video", "gadget", "demo", "gia-dụng"],
+        "prompt": (
+            "Vertical 9:16 hands-on product demonstration video on a clean modern countertop. Camera pushes in gently as hands press the tactile button, "
+            "click an attachment into place smoothly, and show the gadget working effortlessly in real time under bright natural kitchen light. "
+            "Crisp focus shifts, believable real-world speed, no artificial CGI glow."
+        ),
+    },
+    {
+        "id": "tpl-aff-vid-coffee-lifestyle",
+        "title": "Video lifestyle quán cà phê chốt đơn nhẹ nhàng",
+        "category": "affiliate",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["affiliate", "video", "lifestyle", "coffee", "f&b"],
+        "prompt": (
+            "Vertical 9:16 relaxed lifestyle affiliate reel at a sunlit Saigon cafe table. Slow gentle pan past an iced latte to the creator's hand "
+            "picking up the hero product, holding it briefly against golden bokeh foliage, then setting it neatly beside the glass. "
+            "Warm natural film tones, subtle breeze motion in background leaves, effortless soft-sell vibe."
+        ),
+    },
+    # ---------- Bán hàng & Ads (6 image + 4 video) ----------
+    {
+        "id": "tpl-sales-shopee-thumb",
+        "title": "Ảnh bìa sản phẩm Shopee sạch, bắt mắt",
+        "category": "sales",
+        "aspect": "1:1",
+        "model_hint": "gpt-image-2",
+        "tags": ["sales", "shopee", "ecommerce", "product", "bán-hàng"],
+        "prompt": (
+            "High-converting 1:1 e-commerce marketplace hero image of the product centered slightly right on a clean bright pastel-stone pedestal, "
+            "subtle floating natural shadow, one minimal matching ingredient prop beside base, generous uncluttered corners ready for "
+            "Shopee discount frames and Vietnamese promotional badges, ultra-sharp commercial clarity and exact color fidelity."
+        ),
+    },
+    {
+        "id": "tpl-sales-flashsale-banner",
+        "title": "Banner Flash Sale ngang chừa khoảng đặt chữ",
+        "category": "sales",
+        "aspect": "16:9",
+        "model_hint": "gpt-image-2",
+        "tags": ["sales", "banner", "flash-sale", "promo", "ưu-đãi"],
+        "prompt": (
+            "Bold commercial 16:9 Flash Sale campaign banner background with clean warm coral-to-espresso studio gradient leaving the entire left half "
+            "completely unobstructed for bold Vietnamese discount copy and CTA button, hero product dramatically lit on the right third "
+            "on glossy geometric risers with crisp rim highlights and subtle celebratory sparkle depth."
+        ),
+    },
+    {
+        "id": "tpl-sales-bundle-combo",
+        "title": "Ảnh chụp Combo / Bộ quà tặng chốt đơn",
+        "category": "sales",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["sales", "combo", "bundle", "ecommerce", "chốt-đơn"],
+        "prompt": (
+            "Structured commercial studio photography arranging a complete 3-piece product bundle on tiered matte cream acrylic blocks, "
+            "tallest hero item centered slightly behind two companion items for instant value perception, bright softbox key light, "
+            "crisp clean packaging labels readable at small phone thumbnail size, warm inviting retail color palette."
+        ),
+    },
+    {
+        "id": "tpl-sales-luxury-podium",
+        "title": "Bục đá cao cấp bán mỹ phẩm / nước hoa",
+        "category": "sales",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["sales", "luxury", "podium", "perfume", "skincare"],
+        "prompt": (
+            "Prestige flagship ad photography of the hero bottle perched atop carved dark travertine and brushed champagne brass plinths, "
+            "sculptural warm side light casting dramatic soft arch shadows across muted taupe plaster wall, gentle caustics through glass, "
+            "spacious upper zone for brand headline, refined high-ticket conversion aesthetic."
+        ),
+    },
+    {
+        "id": "tpl-sales-benefit-callout",
+        "title": "Ảnh Ads chừa 3 góc gắn tính năng nổi bật",
+        "category": "sales",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["sales", "ads", "infographic", "product", "bán-hàng"],
+        "prompt": (
+            "Clean direct-response paid-social product photograph with the hero item isolated crisp and tall in the exact center third "
+            "against a smooth neutral ivory-to-sand studio gradient, generous balanced negative space on top, left, and right margins "
+            "specifically engineered for clean Vietnamese benefit callout badges and arrows, zero background distractions."
+        ),
+    },
+    {
+        "id": "tpl-sales-fb-ads-scrollstop",
+        "title": "Ảnh quảng cáo Facebook giữ chân ngay 1 giây",
+        "category": "sales",
+        "aspect": "1:1",
+        "model_hint": "gpt-image-2",
+        "tags": ["sales", "ads", "facebook", "scroll-stop", "promo"],
+        "prompt": (
+            "Scroll-stopping square commercial ad visual shot from a bold low-angle macro perspective, the hero product framed dynamically "
+            "with crisp directional studio flash, dramatic color-contrasting backdrop matching the brand accent hue, vivid tactile texture detail, "
+            "tiny floating natural ingredient accents frozen mid-air, unmistakable silhouette readability on mobile feed."
+        ),
+    },
+    {
+        "id": "tpl-sales-vid-orbit-hero",
+        "title": "Video xoay 360° giới thiệu sản phẩm cao cấp",
+        "category": "sales",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["sales", "video", "orbit", "ads", "commercial"],
+        "prompt": (
+            "Vertical 9:16 high-end commercial product video. Smooth motorized camera performs a sleek slow 180-degree arc orbit around "
+            "the hero product standing on a matte stone plinth. Moving warm studio key light glides across embossed lettering and metallic edges, "
+            "soft atmospheric backdrop with subtle depth haze, razor-sharp flagship ad finish."
+        ),
+    },
+    {
+        "id": "tpl-sales-vid-splash-reveal",
+        "title": "Video bung tia nước / ánh sáng lộ diện sản phẩm",
+        "category": "sales",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["sales", "video", "splash", "beverage", "skincare"],
+        "prompt": (
+            "Vertical 9:16 slow-motion commercial reveal shot. Crystal-clear water droplets burst gracefully outward from behind the hero bottle "
+            "at 120fps slow motion while backlit golden rim illumination catches glistening condensation beads. Camera glides gently closer "
+            "ending on a crisp balanced hero frame with clean space above for sale offer text."
+        ),
+    },
+    {
+        "id": "tpl-sales-vid-lifestyle-to-hero",
+        "title": "Video từ cảnh dùng thực tế về khung chốt đơn",
+        "category": "sales",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["sales", "video", "commercial", "e-commerce", "chốt-đơn"],
+        "prompt": (
+            "Vertical 9:16 conversion-focused ad video. Opens tight on a hand placing the hero product decisively onto a sunlit minimalist table "
+            "next to styled lifestyle props, then executes a crisp smooth dolly-back reveal into a clean symmetrical hero shot with spacious "
+            "upper copy room ideal for Vietnamese discount overlay and CTA button."
+        ),
+    },
+    {
+        "id": "tpl-sales-vid-unbox-luxury",
+        "title": "Video mở hộp sang trọng quảng cáo ngang 16:9",
+        "category": "sales",
+        "media_type": "video",
+        "aspect": "16:9",
+        "model_hint": "veo-3.1",
+        "tags": ["sales", "video", "luxury", "unboxing", "banner"],
+        "prompt": (
+            "Horizontal 16:9 luxury e-commerce showcase clip. Soft overhead daylight illuminates a sleek matte gift box sliding open slowly "
+            "to reveal the hero product nestled in custom sculpted insert. Camera tracks gracefully along the embossed edge with creamy bokeh "
+            "depth of field and calm premium commercial rhythm."
+        ),
+    },
+    # ---------- Làm Content & Viral (6 image + 4 video) ----------
+    {
+        "id": "tpl-content-carousel-cover",
+        "title": "Ảnh bìa Carousel chia sẻ mẹo / bí quyết",
+        "category": "content",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["content", "carousel", "mẹo", "viral", "instagram"],
+        "prompt": (
+            "Clean editorial 4:5 Instagram and Facebook carousel cover photo featuring a neatly styled minimalist overhead desk scene "
+            "pushed subtly into the lower two-thirds, leaving a calm bright solid-cream top third designed for a bold Vietnamese hook headline "
+            "and slide swipe arrow, soft natural window light, modern creator education brand aesthetic."
+        ),
+    },
+    {
+        "id": "tpl-content-before-after-skin",
+        "title": "Bố cục Trước / Sau rõ nét làm content review",
+        "category": "content",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["content", "before", "after", "skincare", "so-sánh"],
+        "prompt": (
+            "Clean vertical split-frame before-and-after editorial content photograph separated by a thin crisp white center line, "
+            "identical camera distance and soft neutral studio lighting on both halves contrasting dull tired clutter on the left "
+            "with refreshed organized glowing presentation on the right, authentic trustworthy non-overprocessed visual storytelling."
+        ),
+    },
+    {
+        "id": "tpl-content-checklist-flatlay",
+        "title": "Flatlay 5 món đồ thiết yếu (Top List Content)",
+        "category": "content",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["content", "flatlay", "checklist", "bí-quyết", "lifestyle"],
+        "prompt": (
+            "Crisp top-down knolling flatlay photography organizing 5 cohesive daily-essential items including the hero product in clean rhythmic rows "
+            "on matte warm linen paper, gentle even daylight without harsh shadows, spacious top margin for Vietnamese listicle title, "
+            "effortless Pinterest-worthy aesthetic made to earn saves and shares."
+        ),
+    },
+    {
+        "id": "tpl-content-problem-solution",
+        "title": "Khung kể chuyện Vấn đề → Giải pháp (Reels)",
+        "category": "content",
+        "aspect": "9:16",
+        "model_hint": "gpt-image-2",
+        "tags": ["content", "storytelling", "problem-solution", "reels", "viral"],
+        "prompt": (
+            "Authentic vertical candid storytelling shot in warm morning apartment light: a relatable young creator smiling gently in relief "
+            "while holding up the hero solution product beside a calm tidy surface, subtle natural depth of field, "
+            "clean upper headroom reserved for bold Vietnamese problem-solution caption bars."
+        ),
+    },
+    {
+        "id": "tpl-content-yt-thumbnail",
+        "title": "Ảnh Thumbnail YouTube / video review nổi bật",
+        "category": "content",
+        "aspect": "16:9",
+        "model_hint": "gpt-image-2",
+        "tags": ["content", "thumbnail", "youtube", "review", "hook"],
+        "prompt": (
+            "High-impact 16:9 review thumbnail composition: expressive Vietnamese creator on the right third leaning in holding the hero product "
+            "close to camera with crisp rim separation light, dark soft-blurred warm studio background across the left two-thirds "
+            "reserved for huge bold Vietnamese title text, vibrant natural skin tone, ultra-sharp focal eye clarity."
+        ),
+    },
+    {
+        "id": "tpl-content-threads-aesthetic",
+        "title": "Ảnh aesthetic đăng Threads / FB dễ viral",
+        "category": "content",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["content", "threads", "aesthetic", "viral", "cafe"],
+        "prompt": (
+            "Unstaged authentic 35mm candid snapshot of the hero item resting effortlessly beside an iced oat latte and open paperback book "
+            "on a sunlit wooden terrace table, gentle leaf shadow pattern across ceramic cup, warm nostalgic Kodak Portra color tones, "
+            "zero advertising stiffness, naturally shareable everyday lifestyle vibe."
+        ),
+    },
+    {
+        "id": "tpl-content-vid-transition-snap",
+        "title": "Video biến hình chuyển cảnh nhanh hút view",
+        "category": "content",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["content", "video", "transition", "biến-hình", "viral"],
+        "prompt": (
+            "Vertical 9:16 energetic creator transition clip. A stylish Vietnamese creator raises the hero product briefly close to cover the lens, "
+            "pulls it back swiftly to reveal a polished refreshed look in golden sunlit room lighting, gives a confident nod and playful smile. "
+            "Smooth snappy whip-reveal pacing, sharp natural focus, viral short-form rhythm."
+        ),
+    },
+    {
+        "id": "tpl-content-vid-day-in-life",
+        "title": "Video Một ngày cùng tôi (Day in the Life)",
+        "category": "content",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["content", "video", "day-in-the-life", "storytelling", "vlog"],
+        "prompt": (
+            "Vertical 9:16 cozy morning vlog B-roll sequence in one fluid shot. Warm sunrise light spills over sheer curtains as the creator "
+            "makes coffee, glides hand past the hero product on the oak counter, and picks it up naturally while stepping into bright balcony light. "
+            "Calm authentic handheld breathing motion, soft airy film grading."
+        ),
+    },
+    {
+        "id": "tpl-content-vid-pov-walk-cafe",
+        "title": "Video POV bước đi phố sáng cinematic",
+        "category": "content",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["content", "video", "pov", "cafe", "aesthetic"],
+        "prompt": (
+            "Vertical 9:16 smooth walking POV video entering a leafy sunlit cafe courtyard holding the hero product loosely at waist level, "
+            "turning gently toward a sunlit corner table and setting it down beside dappled morning shadows. "
+            "Warm natural ambient aesthetic, crisp focus rack, gentle inviting mood ideal for voiceover storytelling."
+        ),
+    },
+    {
+        "id": "tpl-content-vid-macro-asmr",
+        "title": "Video cận cảnh ASMR chất liệu & kết cấu",
+        "category": "content",
+        "media_type": "video",
+        "aspect": "9:16",
+        "model_hint": "veo-3.1",
+        "tags": ["content", "video", "asmr", "macro", "texture", "closeup"],
+        "prompt": (
+            "Vertical 9:16 ultra-close macro ASMR texture clip. Slow delicate press releases a rich silky swirl of product texture across "
+            "a cool frosted glass plate, warm raking studio light revealing glistening micro-detail and velvety thickness with shallow dreamy bokeh. "
+            "Hypnotic slow pacing that boosts watch time and retention."
+        ),
+    },
+    # ---------- Review & Unboxing (4 image) ----------
+    {
+        "id": "tpl-rev-texture-swatch",
+        "title": "Ảnh swatch test chất kem / son trên mu bàn tay",
+        "category": "review",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["review", "swatch", "test-chất", "beauty", "skincare", "makeup"],
+        "prompt": (
+            "Crisp macro beauty review photograph of a clean hand showing a realistic smooth swatch smear of the product's silky texture "
+            "alongside the open hero bottle or tube in soft neutral daylight, accurate true-to-life pigment and glossy finish, "
+            "visible natural skin pores without airbrushing, authentic trustworthy cosmetic swatch review aesthetic."
+        ),
+    },
+    {
+        "id": "tpl-rev-real-buyer-table",
+        "title": "Ảnh feedback khách hàng thật trên bàn ăn / bàn học",
+        "category": "review",
+        "aspect": "1:1",
+        "model_hint": "gpt-image-2",
+        "tags": ["review", "feedback", "ugc", "shopee", "bán-hàng"],
+        "prompt": (
+            "Authentic everyday smartphone feedback photo taken casually at a slightly elevated angle on a clean wooden home table, "
+            "showing the hero product sitting next to its opened protective carton and everyday household object for honest size reference, "
+            "soft natural indoor daylight, believable genuine customer review appearance."
+        ),
+    },
+    {
+        "id": "tpl-rev-detail-closeup",
+        "title": "Cận cảnh đường may, chất liệu & tem nhãn thật",
+        "category": "review",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["review", "close-up", "cận-cảnh", "detail", "fashion", "product"],
+        "prompt": (
+            "Ultra-sharp macro detail inspection photograph focusing tightly on craftsmanship, stitching weave, embossed metal hardware, "
+            "and authentic brand label texture under soft directional window daylight, natural shallow depth of field, "
+            "honest high-resolution quality proof shot ideal for fashion and luxury accessory reviews."
+        ),
+    },
+    {
+        "id": "tpl-rev-compare-two",
+        "title": "So sánh 2 sản phẩm cạnh nhau dễ chọn mua",
+        "category": "review",
+        "aspect": "4:5",
+        "model_hint": "gpt-image-2",
+        "tags": ["review", "so-sánh", "comparison", "affiliate", "ugc"],
+        "prompt": (
+            "Balanced side-by-side comparison review photograph placing two items evenly spaced on a calm matte light-grey stone counter, "
+            "consistent front-facing daylight showing accurate relative scale, packaging differences, and shape silhouette, "
+            "clean headroom above each item ready for Vietnamese label tags ('A' vs 'B') and quick verdict badge."
+        ),
+    },
 )
 
 
@@ -316,6 +1012,17 @@ def _validate_source_url(raw: str, *, kind: str) -> str:
     parsed = urlsplit(cleaned)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("Source URL must be a valid http(s) URL without embedded credentials.")
+    if kind == "prompthub_public":
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname.lower() != "prompthub.xin"
+            or parsed.port is not None
+            or parsed.path != "/api/prompts/public"
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("PromptHub public sources must use https://prompthub.xin/api/prompts/public.")
+        return "https://prompthub.xin/api/prompts/public"
     return cleaned
 
 
@@ -647,6 +1354,94 @@ def parse_civitai_images(payload: Any, *, limit: int = 60) -> list[dict[str, Any
     return out
 
 
+def _prompthub_thumbnail(raw: Any) -> str:
+    candidate = str(raw or "").strip()
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError:
+        return ""
+    if parsed.scheme == "https" and parsed.hostname == "static.prompthub.xin" and parsed.path.startswith("/uploads/prompts/"):
+        return candidate[:1024]
+    return ""
+
+
+def parse_prompthub_public(payload: Any, *, limit: int = 60) -> list[dict[str, Any]]:
+    """Normalize public, published PromptHub.xin image posts with attribution and upstream thumbnails."""
+    if not isinstance(payload, dict) or payload.get("success") is not True:
+        return []
+    raw_items = payload.get("data")
+    if not isinstance(raw_items, list):
+        return []
+
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in raw_items:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("type") or "").lower() != "image":
+            continue
+        if entry.get("isPrivate") in (True, 1) or str(entry.get("status") or "published").lower() != "published":
+            continue
+        if entry.get("nsfw") is True or entry.get("isNsfw") is True:
+            continue
+        nsfw_level = entry.get("nsfwLevel")
+        if isinstance(nsfw_level, int) and nsfw_level > 1:
+            continue
+
+        prompt = str(entry.get("content") or entry.get("prompt") or "").strip()
+        prompt_key = prompt[:240].lower()
+        if len(prompt) < 8 or prompt_key in seen:
+            continue
+
+        preview = ""
+        images = entry.get("images")
+        if isinstance(images, list):
+            for image in images:
+                if not isinstance(image, dict):
+                    continue
+                for key in ("thumb", "url"):
+                    preview = _prompthub_thumbnail(image.get(key))
+                    if preview:
+                        break
+                if preview:
+                    break
+        if not preview:
+            preview = _prompthub_thumbnail(entry.get("featured_image"))
+        if not preview:
+            continue
+
+        prompt_id = str(entry.get("id") or "").strip()
+        if not prompt_id:
+            continue
+        title = _clean_title(str(entry.get("title") or prompt.splitlines()[0]))
+        source_category = str(entry.get("category") or entry.get("categoryDisplayName") or "")
+        tags = _normalize_tags(entry.get("tags"), ["prompthub.xin"])
+        author = str(entry.get("authorUsername") or entry.get("authorName") or "").strip()
+        if author:
+            tags = _normalize_tags(tags, [f"by {author}"])
+        first_image = images[0] if isinstance(images, list) and images and isinstance(images[0], dict) else {}
+        out.append(
+            {
+                "title": title,
+                "prompt": prompt[:8000],
+                "negative": "",
+                "category": _infer_category(f"{title} {prompt[:160]}", source_category),
+                "tags": tags,
+                "aspect": _normalize_aspect(None, first_image.get("width"), first_image.get("height")),
+                "preview_url": preview,
+                "model_hint": "PromptHub.xin",
+                "media_type": "image",
+                "media_url": "",
+                "topic": "",
+                "external_url": f"https://prompthub.xin/en/prompts/{quote(prompt_id, safe='')}",
+            }
+        )
+        seen.add(prompt_key)
+        if len(out) >= max(1, min(limit, 60)):
+            break
+    return out
+
+
 def parse_mcp_tool_output(result: Any, *, limit: int = 60) -> list[dict[str, Any]]:
     """Extract normalized prompts from MCP tools/call result content blocks."""
     if not isinstance(result, dict):
@@ -709,6 +1504,25 @@ def _source_json(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _row_collections(row: dict[str, Any]) -> list[str]:
+    category = str(row.get("category") or "").strip().lower()
+    topic = str(row.get("topic") or "").strip().lower()
+    tags_raw = str(row.get("tags_json") or "")
+    haystack = f"{row.get('title') or ''} {category} {topic} {tags_raw} {row.get('prompt') or ''}".lower()
+    matched: list[str] = []
+    for spec in COLLECTION_SPECS:
+        if category in spec["categories"] or (topic and topic in spec["topics"]) or any(kw in haystack for kw in spec["keywords"]):
+            matched.append(spec["key"])
+    return matched
+
+
+def _matches_collection(row: dict[str, Any], collection: str) -> bool:
+    key = collection.strip().lower()
+    if key not in COLLECTION_KEYS:
+        return True
+    return key in _row_collections(row)
+
+
 def _template_json(row: dict[str, Any], source_names: dict[str, str]) -> dict[str, Any]:
     raw_tags = json.loads(row.get("tags_json") or "[]") if isinstance(row.get("tags_json"), str) else []
     tags = [str(t) for t in raw_tags] if isinstance(raw_tags, list) else []
@@ -729,6 +1543,7 @@ def _template_json(row: dict[str, Any], source_names: dict[str, str]) -> dict[st
         "mediaUrl": str(row.get("media_url") or ""),
         "topic": str(row.get("topic") or ""),
         "externalUrl": str(row.get("external_url") or ""),
+        "collections": _row_collections(row),
         "favorite": bool(row["favorite"]),
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
@@ -779,7 +1594,7 @@ def ensure_defaults() -> None:
             "INSERT OR IGNORE INTO prompt_templates("
             "id, source_id, title, prompt, negative, category, tags_json, aspect, preview_url, model_hint, "
             "media_type, media_url, topic, external_url, favorite, created_at, updated_at"
-            ") VALUES(?, 'builtin', ?, ?, '', ?, ?, ?, '', ?, 'image', '', '', '', 0, ?, ?)",
+            ") VALUES(?, 'builtin', ?, ?, '', ?, ?, ?, ?, ?, ?, '', ?, '', 0, ?, ?)",
             (
                 tpl["id"],
                 tpl["title"],
@@ -787,7 +1602,10 @@ def ensure_defaults() -> None:
                 tpl["category"],
                 json.dumps(tpl["tags"], ensure_ascii=False),
                 tpl["aspect"],
+                tpl.get("preview_url", ""),
                 tpl["model_hint"],
+                tpl.get("media_type", "image"),
+                tpl.get("topic", ""),
                 now,
                 now,
             ),
@@ -854,6 +1672,7 @@ def list_prompts(
     q: str = "",
     category: str = "",
     topic: str = "",
+    collection: str = "",
     media_type: str = "",
     source_id: str = "",
     favorite_only: bool = False,
@@ -885,12 +1704,42 @@ def list_prompts(
         params.extend([like, like, like, like])
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     bounded = max(1, min(limit, 400))
-    rows = db.all_rows(
-        f"SELECT * FROM prompt_templates {where} "
-        "ORDER BY favorite DESC, CASE WHEN preview_url != '' THEN 0 ELSE 1 END ASC, updated_at DESC LIMIT ?",
-        (*params, bounded),
+
+    col_key = collection.strip().lower()
+    if col_key in COLLECTION_KEYS:
+        base_rows = db.all_rows(f"SELECT * FROM prompt_templates {where}", tuple(params))
+        matched = [r for r in base_rows if _matches_collection(r, col_key)]
+        matched.sort(
+            key=lambda r: (
+                0 if r.get("favorite") else 1,
+                0 if r.get("category") == col_key else (1 if (r.get("source_id") in ("builtin", "user") and not has_image) else 2),
+                0 if r.get("preview_url") else 1,
+                -float(r.get("updated_at") or 0),
+            )
+        )
+        total_count = len(matched)
+        rows = matched[:bounded]
+    else:
+        rows = db.all_rows(
+            f"SELECT * FROM prompt_templates {where} "
+            "ORDER BY favorite DESC, CASE WHEN preview_url != '' THEN 0 ELSE 1 END ASC, updated_at DESC LIMIT ?",
+            (*params, bounded),
+        )
+        total_row = db.one(f"SELECT COUNT(*) AS n FROM prompt_templates {where}", tuple(params))
+        total_count = int((total_row or {}).get("n") or 0)
+
+    count_where = "WHERE media_type = ?" if media_type in ("image", "video") else ""
+    count_params = (media_type,) if media_type in ("image", "video") else ()
+    scope_rows = db.all_rows(
+        f"SELECT category, topic, title, tags_json, prompt FROM prompt_templates {count_where}",
+        count_params,
     )
-    total_row = db.one(f"SELECT COUNT(*) AS n FROM prompt_templates {where}", tuple(params))
+    col_counts: dict[str, int] = {spec["key"]: 0 for spec in COLLECTION_SPECS}
+    for srow in scope_rows:
+        for matched_key in _row_collections(srow):
+            col_counts[matched_key] += 1
+    collections = [{"key": spec["key"], "label": spec["label"], "count": col_counts[spec["key"]]} for spec in COLLECTION_SPECS]
+
     visual_row = db.one("SELECT COUNT(*) AS n FROM prompt_templates WHERE preview_url != ''")
     sources = db.all_rows("SELECT id, name FROM prompt_sources")
     source_names = {r["id"]: r["name"] for r in sources}
@@ -903,7 +1752,8 @@ def list_prompts(
         "items": [_template_json(r, source_names) for r in rows],
         "categories": [r["category"] for r in cat_rows if r.get("category")],
         "topics": [{"slug": str(r["topic"]), "count": int(r["n"])} for r in topic_rows],
-        "total": int((total_row or {}).get("n") or 0),
+        "collections": collections,
+        "total": total_count,
         "visualTotal": int((visual_row or {}).get("n") or 0),
         "sync": get_sync_settings(),
     }
@@ -1142,6 +1992,31 @@ async def sync_source(
             headers = {"Authorization": f"Bearer {token}"} if token else None
             raw_text = await _read_bounded_text(url, headers=headers)
             items = parse_json_or_jsonl_prompts(raw_text, limit=180, source_url=url)
+        elif kind == "prompthub_public":
+            target_url = _validate_source_url(url, kind=kind)
+            headers = {"Accept": "application/json", "User-Agent": "WiseAI-Studio-PromptHub/1.0"}
+            gallery_items: list[dict[str, Any]] = []
+            seen_prompts: set[str] = set()
+            for page in range(1, 4):
+                if page > 1:
+                    await asyncio.sleep(1.05)
+                request_url = f"{target_url}?page={page}&limit=20&sortBy=downloads&type=image"
+                raw_text = await _read_bounded_text(request_url, headers=headers)
+                payload = json.loads(raw_text)
+                if not isinstance(payload, dict) or payload.get("success") is not True:
+                    message = payload.get("message") if isinstance(payload, dict) else "Invalid JSON response"
+                    raise RuntimeError(f"PromptHub public API error: {str(message or 'request failed')[:180]}")
+                page_items = parse_prompthub_public(payload, limit=20)
+                for item in page_items:
+                    fingerprint = item["prompt"][:240].lower()
+                    if fingerprint not in seen_prompts:
+                        seen_prompts.add(fingerprint)
+                        gallery_items.append(item)
+                pagination = payload.get("pagination")
+                has_next = isinstance(pagination, dict) and bool(pagination.get("hasNext"))
+                if not has_next:
+                    break
+            items = gallery_items
         elif kind == "civitai":
             target_url = url
             if "withmeta=" not in target_url.lower():
@@ -1270,7 +2145,7 @@ async def sync_all_sources(*, reason: str = "manual") -> dict[str, Any]:
             for src in sources
             if src["enabled"]
             and (
-                src["kind"] in ("github_json", "custom_json", "huggingface", "civitai")
+                src["kind"] in ("github_json", "custom_json", "huggingface", "civitai", "prompthub_public")
                 or (src["kind"] == "mcp" and bool(src.get("defaultTool")))
             )
         ]

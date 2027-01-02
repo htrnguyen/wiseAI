@@ -19,28 +19,36 @@ import {
 import {
   AlertTriangle,
   ArrowLeft,
+  Camera,
   Check,
   Clapperboard,
   Columns3,
   Copy,
+  Crop,
   Eraser,
   FileDown,
+  FileText,
+  Film,
   ImagePlus,
   Images,
   LayoutGrid,
+  ListChecks,
   Map as MapIcon,
   Maximize2,
   MessageSquareText,
   MoreHorizontal,
   Package,
   Play,
+  Plus,
   Redo2,
   Scissors,
   Sparkles,
   StickyNote,
   Trash2,
+  Type,
   Undo2,
   UserRound,
+  Workflow as WorkflowIcon,
 } from "lucide-react";
 import { api, type Asset, type GraphEdge, type GraphNode, type NodeType, type NoteColor, type OutputImage, type Workflow } from "../lib/api";
 import { useRun, useRunList } from "../lib/events";
@@ -50,9 +58,10 @@ import { useResolvedTheme } from "../lib/prefs";
 import { uploadImages } from "../components/composer/ImageStrip";
 import { FolderPicker } from "../components/folders/FolderPicker";
 import { stepLabel } from "../components/media/ImageCard";
-import { Button, Empty, IconButton, Menu, Modal, Popover, ProgressRing, Spinner, cx, toast, usePopover } from "../components/ui";
+import { Button, Empty, IconButton, Menu, Modal, Popover, ProgressRing, Segmented, Spinner, cx, toast, usePopover } from "../components/ui";
 import { rememberAsset } from "../flow/assets";
 import { DropMenu, type DropMenuState } from "../flow/DropMenu";
+import { WorkflowFormView } from "../flow/WorkflowFormView";
 import {
   NODE_WIDTH,
   NOTE_SIZE,
@@ -199,11 +208,13 @@ function Editor({ workflow }: { workflow: Workflow }) {
   const [lightbox, setLightbox] = useState<{ items: OutputImage[]; index: number } | null>(null);
   const [promptsOpen, setPromptsOpen] = useState(false);
   const [showMiniMap, setShowMiniMap] = useState(false);
+  const [editorMode, setEditorMode] = useState<"canvas" | "form">("canvas");
   const [starting, setStarting] = useState(false);
   const [filesOver, setFilesOver] = useState(false);
   const runningRef = useRef(false);
   const moving = useRef<{ edge: Edge; done: boolean } | null>(null);
   const moreMenu = usePopover();
+  const addMoreMenu = usePopover();
 
   // Ctrl + mouse wheel (the Windows way to zoom) arrives like a trackpad pinch, which React Flow zooms 10× harder.
   // A real wheel notch (large delta) zooms by a gentle, fixed step around the pointer; pinches stay as they are.
@@ -309,7 +320,7 @@ function Editor({ workflow }: { workflow: Workflow }) {
     const byId = new Map(latestRun.graph.nodes.map((n) => [n.id, n]));
     return topoOrder(latestRun.graph).flatMap((nid) => {
       const ntype = byId.get(nid)?.type;
-      if (!ntype || ntype === "image" || ntype === "kol" || ntype === "product" || ntype === "promptPlan" || ntype === "note") return [];
+      if (!ntype || ntype === "image" || ntype === "kol" || ntype === "product" || ntype === "promptPlan" || ntype === "socialCopy" || ntype === "note") return [];
       return states[nid]?.outputs ?? [];
     });
   }, [latestRun, states]);
@@ -652,9 +663,9 @@ function Editor({ workflow }: { workflow: Workflow }) {
     runningRef.current = true;
     setStarting(true);
     try {
-      if (!(await flush())) throw new Error("The workflow couldn't be saved");
+      if (!(await flush())) throw new Error("Không thể lưu quy trình");
       const { runId } = await api.runWorkflow(workflow.id);
-      toast("Running — it keeps going in the background", { action: { label: "View", onClick: () => navigate(`/runs/${runId}`) } });
+      toast("Đang chạy nền — kết quả sẽ tự cập nhật", { action: { label: "Xem tiến độ", onClick: () => navigate(`/runs/${runId}`) } });
     } catch (e) {
       toast((e as Error).message, { tone: "error" });
     } finally {
@@ -662,6 +673,33 @@ function Editor({ workflow }: { workflow: Workflow }) {
       setStarting(false);
     }
   }, [nodesRef, edgesRef, selectOnly, flush, workflow.id, navigate]);
+
+  const runFromNode = useCallback(
+    async (nodeId: string) => {
+      if (runningRef.current || !latest?.id) return;
+      const problem = validate(nodesRef.current, edgesRef.current);
+      if (problem) {
+        toast(problem.message, { tone: "error" });
+        if (problem.nodeId) selectOnly(problem.nodeId);
+        return;
+      }
+      runningRef.current = true;
+      setStarting(true);
+      try {
+        if (!(await flush())) throw new Error("Không thể lưu quy trình");
+        const { runId } = await api.runWorkflow(workflow.id, { fromNodeId: nodeId, reuseFromRunId: latest.id });
+        toast("Đang chạy lại từ bước đã chọn (giữ nguyên kết quả trước)", {
+          action: { label: "Xem tiến độ", onClick: () => navigate(`/runs/${runId}`) },
+        });
+      } catch (e) {
+        toast((e as Error).message, { tone: "error" });
+      } finally {
+        runningRef.current = false;
+        setStarting(false);
+      }
+    },
+    [latest?.id, nodesRef, edgesRef, selectOnly, flush, workflow.id, navigate],
+  );
 
   // ---------- keyboard and paste (⌘ on a Mac, Ctrl elsewhere — both work everywhere) ----------
   useEffect(() => {
@@ -784,66 +822,80 @@ function Editor({ workflow }: { workflow: Workflow }) {
     <div className={s.frame}>
       <header className={s.topbar}>
         <div className={s.topLeft}>
-          <IconButton label="Back to workflows" onClick={() => navigate("/workflows")}>
+          <IconButton label="Quay lại Quy trình" onClick={() => navigate("/workflows")}>
             <ArrowLeft size={18} />
           </IconButton>
           <input
             className={s.nameInput}
             value={name}
-            aria-label="Workflow name"
+            aria-label="Tên quy trình"
             size={Math.max(8, Math.min(34, name.length + 1))}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
-            onBlur={() => !name.trim() && setName("Untitled workflow")}
+            onBlur={() => !name.trim() && setName("Quy trình mới")}
           />
           <span className={cx(s.saveState, saveState === "error" && s.saveError)} aria-live="polite">
             {saveState === "saving" ? (
               <>
-                <Spinner size={12} /> Saving…
+                <Spinner size={12} /> Đang lưu…
               </>
             ) : saveState === "error" ? (
               <>
-                <AlertTriangle size={13} /> Not saved
+                <AlertTriangle size={13} /> Chưa lưu
               </>
             ) : (
               <>
-                <Check size={13} /> Saved
+                <Check size={13} /> Đã lưu
               </>
             )}
           </span>
         </div>
 
-        <div className={s.topTools} role="toolbar" aria-label="Canvas tools">
-          <IconButton label={`Undo (${shortcut("Z")})`} small onClick={g.undo} disabled={!g.canUndo}>
-            <Undo2 size={15} />
-          </IconButton>
-          <IconButton label={`Redo (${isMac ? "⇧⌘Z" : "Ctrl+Y"})`} small onClick={g.redo} disabled={!g.canRedo}>
-            <Redo2 size={15} />
-          </IconButton>
-          <span className={s.topToolsSep} aria-hidden />
-          <IconButton
-            label="Auto-layout (3 columns)"
-            small
-            disabled={!g.nodes.some((n) => n.type !== "note")}
-            onClick={() => {
-              g.autoLayout();
-              setTimeout(() => void flow.fitView(FIT_VIEW), 20);
-              toast("Arranged into 3 clean columns", { action: { label: "Undo", onClick: g.undo } });
-            }}
-          >
-            <Columns3 size={15} />
-          </IconButton>
-          <IconButton label="Fit view" small onClick={() => void flow.fitView(FIT_VIEW)}>
-            <Maximize2 size={15} />
-          </IconButton>
-          <IconButton label="Toggle MiniMap" small active={showMiniMap} onClick={() => setShowMiniMap((v) => !v)}>
-            <MapIcon size={15} />
-          </IconButton>
+        <div className={s.topTools} role="toolbar" aria-label="Công cụ quy trình">
+          <Segmented<"canvas" | "form">
+            label="Chế độ xem quy trình"
+            value={editorMode}
+            onChange={setEditorMode}
+            options={[
+              { value: "canvas", label: "Sơ đồ", icon: <WorkflowIcon size={13} /> },
+              { value: "form", label: "Chạy nhanh", icon: <ListChecks size={13} /> },
+            ]}
+          />
+          {editorMode === "canvas" && (
+            <>
+              <span className={s.topToolsSep} aria-hidden />
+              <IconButton label={`Hoàn tác (${shortcut("Z")})`} small onClick={g.undo} disabled={!g.canUndo}>
+                <Undo2 size={15} />
+              </IconButton>
+              <IconButton label={`Làm lại (${isMac ? "⇧⌘Z" : "Ctrl+Y"})`} small onClick={g.redo} disabled={!g.canRedo}>
+                <Redo2 size={15} />
+              </IconButton>
+              <span className={s.topToolsSep} aria-hidden />
+              <IconButton
+                label="Tự sắp xếp sơ đồ gọn gàng"
+                small
+                disabled={!g.nodes.some((n) => n.type !== "note")}
+                onClick={() => {
+                  g.autoLayout();
+                  setTimeout(() => void flow.fitView(FIT_VIEW), 20);
+                  toast("Đã tự động sắp xếp sơ đồ", { action: { label: "Hoàn tác", onClick: g.undo } });
+                }}
+              >
+                <Columns3 size={15} />
+              </IconButton>
+              <IconButton label="Căn vừa màn hình" small onClick={() => void flow.fitView(FIT_VIEW)}>
+                <Maximize2 size={15} />
+              </IconButton>
+              <IconButton label="Ẩn/hiện bản đồ thu nhỏ" small active={showMiniMap} onClick={() => setShowMiniMap((v) => !v)}>
+                <MapIcon size={15} />
+              </IconButton>
+            </>
+          )}
           {(totalPlanned > 0 || allLatestOutputs.length > 0) && <span className={s.topToolsSep} aria-hidden />}
           {totalPlanned > 0 && (
-            <button type="button" className={s.toolPill} onClick={() => setPromptsOpen(true)} title="Inspect generated prompts">
+            <button type="button" className={s.toolPill} onClick={() => setPromptsOpen(true)} title="Xem các prompt đã tạo">
               <MessageSquareText size={14} />
-              <span>Prompts</span>
+              <span>Prompt</span>
               <span className={s.toolBadge}>{totalPlanned}</span>
             </button>
           )}
@@ -852,34 +904,36 @@ function Editor({ workflow }: { workflow: Workflow }) {
               type="button"
               className={s.toolPill}
               onClick={() => setLightbox({ items: allLatestOutputs, index: 0 })}
-              title="Open all outputs from the latest run"
+              title="Xem toàn bộ kết quả lần chạy gần nhất"
             >
               <Images size={14} />
-              <span>Gallery</span>
+              <span>Kết quả</span>
               <span className={s.toolBadge}>{allLatestOutputs.length}</span>
             </button>
           )}
         </div>
 
         <div className={s.topRight}>
-          <FolderPicker prefix="Saving to" value={folder} onChange={setFolder} />
-          <IconButton ref={moreMenu.anchor} label="More" active={moreMenu.open} onClick={moreMenu.toggle}>
+          <span className={s.topFolder}>
+            <FolderPicker prefix="Lưu vào" value={folder} onChange={setFolder} />
+          </span>
+          <IconButton ref={moreMenu.anchor} label="Tùy chọn khác" active={moreMenu.open} onClick={moreMenu.toggle}>
             <MoreHorizontal size={18} />
           </IconButton>
-          <Popover anchor={moreMenu.anchor} open={moreMenu.open} onClose={moreMenu.close} placement="bottom-end" width={230}>
+          <Popover anchor={moreMenu.anchor} open={moreMenu.open} onClose={moreMenu.close} placement="bottom-end" width={236}>
             <Menu
               onDone={moreMenu.close}
               items={[
                 {
-                  label: "Clear inputs",
+                  label: "Xóa ảnh & mô tả đã nhập",
                   icon: <Eraser size={16} />,
                   onSelect: () => {
                     g.clearInputs();
-                    toast("Cleared images and prompts", { action: { label: "Undo", onClick: g.undo } });
+                    toast("Đã xóa ảnh và mô tả đầu vào", { action: { label: "Hoàn tác", onClick: g.undo } });
                   },
                 },
                 {
-                  label: "Reset to Social Set",
+                  label: "Đặt lại mẫu Social Set",
                   icon: <LayoutGrid size={16} />,
                   onSelect: () => {
                     g.replaceGraph(socialSetGraph());
@@ -887,35 +941,55 @@ function Editor({ workflow }: { workflow: Workflow }) {
                       g.selectOnly("p1");
                       void flow.fitView(FIT_VIEW);
                     }, 20);
-                    toast("Reset to Social Set template", { action: { label: "Undo", onClick: g.undo } });
+                    toast("Đã đặt lại mẫu Chiến dịch Social", { action: { label: "Hoàn tác", onClick: g.undo } });
                   },
                 },
                 {
-                  label: "Clear canvas",
+                  label: "Xóa toàn bộ sơ đồ",
                   icon: <Trash2 size={16} />,
                   danger: true,
                   onSelect: () => {
                     g.clearCanvas();
-                    toast("Canvas cleared", { action: { label: "Undo", onClick: g.undo } });
+                    toast("Đã xóa sạch sơ đồ", { action: { label: "Hoàn tác", onClick: g.undo } });
                   },
                 },
-                { label: "Export file…", icon: <FileDown size={16} />, onSelect: () => void exportFile() },
-                { label: "Copy workflow", icon: <Copy size={16} />, onSelect: () => void copyWhole() },
+                { label: "Xuất file JSON…", icon: <FileDown size={16} />, onSelect: () => void exportFile() },
+                { label: "Sao chép quy trình", icon: <Copy size={16} />, onSelect: () => void copyWhole() },
               ]}
             />
           </Popover>
           {active && latest && (
-            <button type="button" className={s.runPill} onClick={() => navigate(`/runs/${latest.id}`)} title="Open the run">
+            <button type="button" className={s.runPill} onClick={() => navigate(`/runs/${latest.id}`)} title="Xem lần chạy">
               <ProgressRing size={18} stroke={2.5} value={latest.status === "running" ? progress : undefined} />
               {progressText}
             </button>
           )}
           <Button variant="primary" icon={<Play size={15} fill="currentColor" />} shortcut={shortcut("Enter")} onClick={run} loading={starting}>
-            Run
+            Chạy
           </Button>
         </div>
       </header>
 
+      {editorMode === "form" ? (
+        <div className={s.body}>
+          <WorkflowFormView
+            nodes={g.nodes}
+            edges={g.edges}
+            states={states}
+            folder={folder}
+            onFolderChange={setFolder}
+            onUpdateNode={g.updateData}
+            onRun={() => void run()}
+            onRerunFromNode={(nid) => void runFromNode(nid)}
+            onOpenLightbox={(items, index) => setLightbox({ items, index })}
+            active={active}
+            starting={starting}
+            hasPreviousRun={Boolean(latest)}
+            progress={progress}
+            progressText={progressText}
+          />
+        </div>
+      ) : (
       <div className={s.body}>
         <div
           ref={wrapper}
@@ -961,9 +1035,9 @@ function Editor({ workflow }: { workflow: Workflow }) {
               {showMiniMap && <MiniMap pannable zoomable position="bottom-right" />}
             </ReactFlow>
           </FlowContext.Provider>
-          {g.nodes.length === 0 && <div className={s.toolbarHint}>Add a node below — or drop images here</div>}
-          <div className={s.toolbar} role="toolbar" aria-label="Add nodes">
-            <button type="button" className={s.dockBtn} title="Add KOL (1–3 identity photos)" onClick={() => addFromToolbar("kol")}>
+          {g.nodes.length === 0 && <div className={s.toolbarHint}>Thêm bước bên dưới — hoặc kéo thả ảnh trực tiếp vào đây</div>}
+          <div className={s.toolbar} role="toolbar" aria-label="Thêm bước mới">
+            <button type="button" className={s.dockBtn} title="Thêm KOL (1–3 ảnh mẫu)" onClick={() => addFromToolbar("kol")}>
               <span className={cx(s.dockIcon, s.dockIcon_kol)}>
                 <UserRound size={13} />
               </span>
@@ -972,25 +1046,25 @@ function Editor({ workflow }: { workflow: Workflow }) {
             <button
               type="button"
               className={s.dockBtn}
-              title="Add Product (1–5 product photos)"
+              title="Thêm Sản phẩm (1–5 ảnh)"
               onClick={() => addFromToolbar("product")}
             >
               <span className={cx(s.dockIcon, s.dockIcon_product)}>
                 <Package size={13} />
               </span>
-              <span>Product</span>
+              <span>Sản phẩm</span>
             </button>
-            <button type="button" className={s.dockBtn} title="Add Image (single photo + Mark area)" onClick={() => addFromToolbar("image")}>
+            <button type="button" className={s.dockBtn} title="Thêm Ảnh mẫu" onClick={() => addFromToolbar("image")}>
               <span className={cx(s.dockIcon, s.dockIcon_image)}>
                 <ImagePlus size={13} />
               </span>
-              <span>Image</span>
+              <span>Ảnh mẫu</span>
             </button>
             <span className={s.toolbarSep} aria-hidden />
             <button
               type="button"
               className={s.dockBtn}
-              title="Add Prompt (1–6 slot prompts)"
+              title="Thêm Kế hoạch Prompt (1–6 kịch bản)"
               onClick={() => addFromToolbar("promptPlan")}
             >
               <span className={cx(s.dockIcon, s.dockIcon_promptPlan)}>
@@ -998,45 +1072,54 @@ function Editor({ workflow }: { workflow: Workflow }) {
               </span>
               <span>Prompt</span>
             </button>
-            <button type="button" className={s.dockBtn} title="Add Generate (renders image slot)" onClick={() => addFromToolbar("generate")}>
+            <button type="button" className={s.dockBtn} title="Thêm bước Tạo ảnh" onClick={() => addFromToolbar("generate")}>
               <span className={cx(s.dockIcon, s.dockIcon_generate)}>
                 <Sparkles size={13} />
               </span>
-              <span>Generate</span>
+              <span>Tạo ảnh</span>
             </button>
             <button
               type="button"
               className={s.dockBtn}
-              title="Add Cutout (transparent PNG)"
-              onClick={() => addFromToolbar("removeBackground")}
+              title="Thêm bước Tạo video AI"
+              onClick={() => addFromToolbar("video")}
             >
-              <span className={cx(s.dockIcon, s.dockIcon_removeBackground)}>
-                <Scissors size={13} />
-              </span>
-              <span>Cutout</span>
-            </button>
-            <button
-              type="button"
-              className={s.dockBtn}
-              title="Add 3D Video (3D Studio Motion + FFmpeg MP4)"
-              onClick={() => addFromToolbar("video3d")}
-            >
-              <span className={cx(s.dockIcon, s.dockIcon_video3d)}>
+              <span className={cx(s.dockIcon, s.dockIcon_video)}>
                 <Clapperboard size={13} />
               </span>
-              <span>3D Video</span>
+              <span>Tạo video</span>
             </button>
             <span className={s.toolbarSep} aria-hidden />
-            <button type="button" className={s.dockBtn} title="Add Note" onClick={() => addFromToolbar("note")}>
-              <span className={cx(s.dockIcon, s.dockIcon_note)}>
-                <StickyNote size={13} />
-              </span>
-              <span>Note</span>
+            <button
+              ref={addMoreMenu.anchor}
+              type="button"
+              className={s.dockBtn}
+              aria-haspopup="menu"
+              aria-expanded={addMoreMenu.open}
+              title="Thêm bước hậu kỳ, caption và ghi chú"
+              onClick={addMoreMenu.toggle}
+            >
+              <Plus size={14} />
+              <span>Hậu kỳ &amp; Khác</span>
             </button>
+            <Popover anchor={addMoreMenu.anchor} open={addMoreMenu.open} onClose={addMoreMenu.close} placement="top-end" width={220}>
+              <Menu
+                onDone={addMoreMenu.close}
+                items={[
+                  { label: "Banner & Chữ", icon: <Type size={15} />, onSelect: () => addFromToolbar("bannerOverlay") },
+                  { label: "Đa kích cỡ", icon: <Crop size={15} />, onSelect: () => addFromToolbar("resizeCrop") },
+                  { label: "Tách nền", icon: <Scissors size={15} />, onSelect: () => addFromToolbar("removeBackground") },
+                  { label: "Lấy ảnh khung", icon: <Camera size={15} />, onSelect: () => addFromToolbar("extractFrame") },
+                  { label: "Ghép video", icon: <Film size={15} />, onSelect: () => addFromToolbar("stitchVideo") },
+                  { label: "Caption MXH", icon: <FileText size={15} />, onSelect: () => addFromToolbar("socialCopy") },
+                  { label: "Ghi chú", icon: <StickyNote size={15} />, onSelect: () => addFromToolbar("note") },
+                ]}
+              />
+            </Popover>
           </div>
           {g.nodes.length > 0 && !panelNode && (
             <div className={s.canvasHint} aria-hidden>
-              Drag to select · Space-drag or scroll to move · {isMac ? "⌘" : "Ctrl"}+scroll to zoom
+              Kéo chọn nhiều · Giữ Space kéo để di chuyển · {isMac ? "⌘" : "Ctrl"}+cuộn để phóng to
             </div>
           )}
         </div>
@@ -1054,10 +1137,13 @@ function Editor({ workflow }: { workflow: Workflow }) {
             onDuplicate={g.duplicateSelected}
             onMask={addMaskNode}
             onPromptPlanCountChange={g.syncPromptPlanCount}
+            onRerunFromNode={(nid) => void runFromNode(nid)}
+            canRerunFromNode={Boolean(latest && !active)}
             onRun={run}
           />
         )}
       </div>
+      )}
 
       {dropMenu && <DropMenu state={dropMenu} onPick={pickFromDropMenu} onClose={() => setDropMenu(null)} />}
       <OutputLightbox

@@ -1,30 +1,18 @@
-import { useRef, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import {
-  Camera,
   Check,
   ChevronDown,
   Copy,
+  Gem,
   Image as ImageIcon,
-  Mic,
-  Music2,
-  Play,
   SlidersHorizontal,
   Sparkles,
-  Upload,
   Volume2,
+  Zap,
 } from "lucide-react";
-import type {
-  Aspect,
-  Quality,
-  Size,
-  Video3DAspect,
-  Video3DBgm,
-  Video3DCameraMotion,
-  Video3DTransition,
-  Video3DVoiceOption,
-} from "../../lib/api";
+import type { Aspect, Quality, Size, VideoAspect } from "../../lib/api";
 import { FolderPicker } from "../folders/FolderPicker";
-import { Popover, Spinner, Switch, cx, inputClass, textareaClass, usePopover } from "../ui";
+import { Popover, cx, textareaClass, usePopover } from "../ui";
 import s from "./StudioControls.module.css";
 
 type PopPlacement = "bottom-start" | "bottom-end" | "top-start" | "top-end";
@@ -49,7 +37,7 @@ export const IMAGE_ASPECT_META: AspectMeta<Exclude<Aspect, "auto">>[] = [
   { value: "2:3", label: "2:3", tag: "Poster dọc", px: "832×1248", w: 2, h: 3 },
 ];
 
-export const VIDEO_ASPECT_META: AspectMeta<Video3DAspect>[] = [
+export const VIDEO_ASPECT_META: AspectMeta<VideoAspect>[] = [
   { value: "9:16", label: "9:16", tag: "TikTok · Reels", px: "720×1280", w: 9, h: 16 },
   { value: "3:4", label: "3:4", tag: "IG · Threads", px: "720×960", w: 3, h: 4 },
   { value: "4:5", label: "4:5", tag: "Facebook Feed", px: "768×960", w: 4, h: 5 },
@@ -68,7 +56,7 @@ function RatioGlyph({ w, h, size = 14 }: { w: number; h: number; size?: number }
 }
 
 // ---------- 1. Aspect Ratio Popover Button ----------
-export function AspectPopoverButton<T extends Aspect | Video3DAspect>({
+export function AspectPopoverButton<T extends Aspect | VideoAspect>({
   value,
   options,
   onChange,
@@ -162,10 +150,10 @@ export function AspectPopoverButton<T extends Aspect | Video3DAspect>({
 }
 
 // ---------- 2. Size & Quality Popover Button ----------
-const QUALITY_META: { value: Quality; label: string; desc: string }[] = [
-  { value: "fast", label: "Nhanh", desc: "Nháp nhanh, tiết kiệm thời gian" },
-  { value: "standard", label: "Chuẩn", desc: "Cân bằng độ nét & tốc độ" },
-  { value: "best", label: "Cao nhất", desc: "Chi tiết tối đa cho ấn phẩm" },
+const QUALITY_META: { value: Quality; label: string; desc: string; icon: typeof Zap }[] = [
+  { value: "fast", label: "Nhanh", desc: "Nháp nhanh, tiết kiệm thời gian", icon: Zap },
+  { value: "standard", label: "Chuẩn", desc: "Cân bằng độ nét & tốc độ", icon: Sparkles },
+  { value: "best", label: "Cao nhất", desc: "Chi tiết tối đa cho ấn phẩm", icon: Gem },
 ];
 
 export function QualitySizePopoverButton({
@@ -233,6 +221,7 @@ export function QualitySizePopoverButton({
             <div className={s.listStack}>
               {QUALITY_META.map((opt) => {
                 const selected = quality === opt.value;
+                const QIcon = opt.icon;
                 return (
                   <button
                     key={opt.value}
@@ -243,9 +232,12 @@ export function QualitySizePopoverButton({
                       pop.close();
                     }}
                   >
-                    <div className={s.listCopy}>
-                      <strong>{opt.label}</strong>
-                      <small>{opt.desc}</small>
+                    <div className={s.listRowMain}>
+                      <QIcon size={14} className={s.listRowIcon} aria-hidden="true" />
+                      <div className={s.listCopy}>
+                        <strong>{opt.label}</strong>
+                        <small>{opt.desc}</small>
+                      </div>
                     </div>
                     {selected && <Check size={14} className={s.cardCheck} aria-hidden="true" />}
                   </button>
@@ -355,385 +347,6 @@ export function CreateAdvancedPopoverButton({
           <div className={s.fieldBlock}>
             <span className={s.groupLabel}>Thư mục lưu</span>
             <FolderPicker value={folder} onChange={onFolderChange} prefix="Lưu vào" />
-          </div>
-        </div>
-      </Popover>
-    </>
-  );
-}
-
-// ---------- 5. Video Audio & KorvaTTS Voice Popover Button ----------
-const BGM_CHOICES: { value: Video3DBgm; label: string }[] = [
-  { value: "ambient", label: "Êm dịu" },
-  { value: "upbeat", label: "Sôi động" },
-  { value: "custom", label: "MP3 riêng" },
-  { value: "none", label: "Tắt" },
-];
-
-const RATE_CHOICES: { value: string; label: string }[] = [
-  { value: "-6%", label: "Chậm" },
-  { value: "+0%", label: "Chuẩn" },
-  { value: "+10%", label: "Nhanh" },
-];
-
-export function AudioVoicePopoverButton({
-  voices,
-  voice,
-  voiceRate,
-  bgm,
-  previewingVoiceId,
-  uploadingAudio,
-  onVoiceChange,
-  onRateChange,
-  onBgmChange,
-  onPreviewVoice,
-  onUploadAudio,
-  placement = "top-start",
-}: {
-  voices: Video3DVoiceOption[];
-  voice: string;
-  voiceRate: string;
-  bgm: Video3DBgm;
-  previewingVoiceId: string | null;
-  uploadingAudio: boolean;
-  onVoiceChange: (voiceId: string) => void;
-  onRateChange: (rate: string) => void;
-  onBgmChange: (bgm: Video3DBgm) => void;
-  onPreviewVoice: (voiceId: string) => void;
-  onUploadAudio: (files: FileList | null) => void;
-  placement?: PopPlacement;
-}) {
-  const pop = usePopover();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const voiceObj = voices.find((v) => v.id === voice);
-  const shortVoice = voice === "none" ? "Tắt giọng" : (voiceObj?.label.split(" · ")[0] ?? "KorvaTTS");
-  const shortBgm = BGM_CHOICES.find((b) => b.value === bgm)?.label ?? "Êm dịu";
-
-  return (
-    <>
-      <button
-        ref={pop.anchor}
-        type="button"
-        className={cx(s.capsule, pop.open && s.capsuleOpen)}
-        aria-haspopup="dialog"
-        aria-expanded={pop.open}
-        aria-label={`Âm thanh và giọng đọc: ${shortVoice} · ${shortBgm}`}
-        onClick={pop.toggle}
-      >
-        <Mic size={13} aria-hidden="true" />
-        <span className={s.capsuleValue}>
-          {shortVoice} · {shortBgm}
-        </span>
-        <ChevronDown size={13} className={s.chevron} aria-hidden="true" />
-      </button>
-
-      <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} placement={placement} width={348}>
-        <div className={s.popStack}>
-          <div className={s.popGroup}>
-            <div className={s.groupHeader}>
-              <span className={s.groupLabel}>Giọng đọc KorvaTTS ($0)</span>
-              <div className={s.miniRates}>
-                {RATE_CHOICES.map((r) => (
-                  <button
-                    key={r.value}
-                    type="button"
-                    className={cx(s.miniChip, voiceRate === r.value && s.cardOn)}
-                    onClick={() => onRateChange(r.value)}
-                  >
-                    {r.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className={s.voiceList}>
-              {voices.map((v) => {
-                const selected = voice === v.id;
-                const [name, desc] = v.label.split(" · ");
-                const isPreviewing = previewingVoiceId === v.id;
-                return (
-                  <div key={v.id} className={cx(s.voiceItem, selected && s.cardOn)}>
-                    <button type="button" className={s.voiceSelectBtn} onClick={() => onVoiceChange(v.id)}>
-                      <span className={s.voiceText}>
-                        <strong>{name}</strong>
-                        <small>{desc || (v.id === "none" ? "Chỉ nhạc nền & SFX" : "Giọng tiếng Việt")}</small>
-                      </span>
-                      {selected && <Check size={14} className={s.cardCheck} aria-hidden="true" />}
-                    </button>
-                    {v.id !== "none" && (
-                      <button
-                        type="button"
-                        className={s.playBtn}
-                        aria-label={`Nghe thử ${name}`}
-                        title={`Nghe thử ${name}`}
-                        disabled={Boolean(previewingVoiceId)}
-                        onClick={() => onPreviewVoice(v.id)}
-                      >
-                        {isPreviewing ? <Spinner size={12} /> : <Play size={11} aria-hidden="true" />}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className={s.popDivider} />
-
-          <div className={s.popGroup}>
-            <div className={s.groupHeader}>
-              <span className={s.groupLabel}>
-                <Music2 size={12} aria-hidden="true" /> Nhạc nền (BGM)
-              </span>
-              <button
-                type="button"
-                className={s.linkBtn}
-                disabled={uploadingAudio}
-                onClick={() => fileRef.current?.click()}
-              >
-                <Upload size={11} aria-hidden="true" />
-                {uploadingAudio ? "Đang tải…" : "Tải MP3"}
-              </button>
-            </div>
-            <div className={s.bgmRow}>
-              {BGM_CHOICES.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={cx(s.bgmPill, bgm === opt.value && s.cardOn)}
-                  onClick={() => onBgmChange(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="audio/*"
-            hidden
-            onChange={(e) => {
-              onUploadAudio(e.target.files);
-              e.target.value = "";
-            }}
-          />
-        </div>
-      </Popover>
-    </>
-  );
-}
-
-// ---------- 6. Camera Motion & Transition Popover Button ----------
-const CAMERA_CHOICES: { value: Video3DCameraMotion; label: string; desc: string }[] = [
-  { value: "push", label: "Push-in", desc: "Zoom mượt vào tâm chủ thể" },
-  { value: "orbit", label: "Orbit", desc: "Lướt ngang & nghiêng nhẹ" },
-  { value: "handheld", label: "Handheld", desc: "Rung thở tự nhiên kiểu POV" },
-  { value: "parallax", label: "Parallax", desc: "Khung nổi trên nền mờ sâu" },
-];
-
-const TRANSITION_CHOICES: { value: Video3DTransition; label: string }[] = [
-  { value: "fade", label: "Fade" },
-  { value: "zoom", label: "Zoom" },
-  { value: "slide", label: "Slide" },
-  { value: "cut", label: "Cut" },
-];
-
-export function CameraMotionPopoverButton({
-  cameraMotion,
-  transition,
-  onChange,
-  placement = "bottom-end",
-}: {
-  cameraMotion: Video3DCameraMotion;
-  transition: Video3DTransition;
-  onChange: (patch: { cameraMotion?: Video3DCameraMotion; transition?: Video3DTransition }) => void;
-  placement?: PopPlacement;
-}) {
-  const pop = usePopover();
-  const cLabel = CAMERA_CHOICES.find((c) => c.value === cameraMotion)?.label ?? "Push-in";
-  const tLabel = TRANSITION_CHOICES.find((t) => t.value === transition)?.label ?? "Fade";
-
-  return (
-    <>
-      <button
-        ref={pop.anchor}
-        type="button"
-        className={cx(s.capsule, s.capsuleFull, pop.open && s.capsuleOpen)}
-        aria-haspopup="dialog"
-        aria-expanded={pop.open}
-        aria-label={`Chuyển động camera: ${cLabel} · ${tLabel}`}
-        onClick={pop.toggle}
-      >
-        <Camera size={13} aria-hidden="true" />
-        <span className={s.capsuleValue}>
-          {cLabel} · {tLabel}
-        </span>
-        <ChevronDown size={13} className={s.chevron} aria-hidden="true" />
-      </button>
-
-      <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} placement={placement} width={296}>
-        <div className={s.popStack}>
-          <div className={s.popGroup}>
-            <div className={s.groupLabel}>Chuyển động camera</div>
-            <div className={s.listStack}>
-              {CAMERA_CHOICES.map((opt) => {
-                const selected = cameraMotion === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className={cx(s.listRow, selected && s.cardOn)}
-                    onClick={() => onChange({ cameraMotion: opt.value })}
-                  >
-                    <div className={s.listCopy}>
-                      <strong>{opt.label}</strong>
-                      <small>{opt.desc}</small>
-                    </div>
-                    {selected && <Check size={14} className={s.cardCheck} aria-hidden="true" />}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className={s.popDivider} />
-
-          <div className={s.popGroup}>
-            <div className={s.groupLabel}>Chuyển cảnh</div>
-            <div className={s.bgmRow}>
-              {TRANSITION_CHOICES.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={cx(s.bgmPill, transition === opt.value && s.cardOn)}
-                  onClick={() => onChange({ transition: opt.value })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </Popover>
-    </>
-  );
-}
-
-// ---------- 7. Video Advanced Popover Button ----------
-const DURATION_PRESETS = [15, 20, 30, 45, 60];
-
-export function VideoAdvancedPopoverButton({
-  duration,
-  fps,
-  hud,
-  captions,
-  folder,
-  onDurationDraft,
-  onSave,
-  placement = "top-end",
-}: {
-  duration: number;
-  fps: number;
-  hud: boolean;
-  captions: boolean;
-  folder: string | null;
-  onDurationDraft: (val: number) => void;
-  onSave: (patch: { duration?: number; fps?: number; hud?: boolean; captions?: boolean; folder?: string | null }) => void;
-  placement?: PopPlacement;
-}) {
-  const pop = usePopover();
-
-  return (
-    <>
-      <button
-        ref={pop.anchor}
-        type="button"
-        className={cx(s.capsule, pop.open && s.capsuleOpen)}
-        aria-haspopup="dialog"
-        aria-expanded={pop.open}
-        aria-label={`Thiết lập xuất video: ${fps} fps · ${Math.round(duration)}s`}
-        onClick={pop.toggle}
-      >
-        <SlidersHorizontal size={13} aria-hidden="true" />
-        <span className={s.capsuleValue}>
-          {fps} fps · {Math.round(duration)}s
-        </span>
-        <ChevronDown size={13} className={s.chevron} aria-hidden="true" />
-      </button>
-
-      <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} placement={placement} title="Thiết lập xuất MP4" width={296}>
-        <div className={s.popStack}>
-          <div className={s.popGroup}>
-            <div className={s.groupHeader}>
-              <span className={s.groupLabel}>Thời lượng mục tiêu</span>
-              <span className={s.pxMeta}>{Math.round(duration)}s</span>
-            </div>
-            <div className={s.durRow}>
-              {DURATION_PRESETS.map((sec) => (
-                <button
-                  key={sec}
-                  type="button"
-                  className={cx(s.miniChip, Math.round(duration) === sec && s.cardOn)}
-                  onClick={() => onSave({ duration: sec })}
-                >
-                  {sec}s
-                </button>
-              ))}
-            </div>
-            <input
-              type="number"
-              min={4}
-              max={120}
-              aria-label="Thời lượng tùy chỉnh (giây)"
-              className={cx(inputClass, s.compactInput)}
-              value={duration}
-              onChange={(e) => onDurationDraft(Number(e.target.value))}
-              onBlur={() => onSave({ duration: Math.max(4, Math.min(120, duration || 20)) })}
-            />
-          </div>
-
-          <div className={s.popDivider} />
-
-          <div className={s.popGroup}>
-            <div className={s.groupLabel}>Khung hình (FPS)</div>
-            <div className={s.pillRow}>
-              {[24, 30].map((val) => (
-                <button
-                  key={val}
-                  type="button"
-                  className={cx(s.choiceTile, fps === val && s.cardOn)}
-                  onClick={() => onSave({ fps: val })}
-                >
-                  <strong>{val} fps</strong>
-                  <small>{val === 30 ? "Mượt chuẩn" : "Nháp nhẹ"}</small>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className={s.popDivider} />
-
-          <div className={s.switchRow}>
-            <div>
-              <strong className={s.switchTitle}>Nhãn phân cảnh (HUD)</strong>
-              <small className={s.switchHint}>Hiện góc trên bên trái video</small>
-            </div>
-            <Switch checked={hud} onChange={(next) => onSave({ hud: next })} label="Hiện nhãn phân cảnh (HUD)" />
-          </div>
-
-          <div className={s.switchRow}>
-            <div>
-              <strong className={s.switchTitle}>Chèn cứng phụ đề (.srt)</strong>
-              <small className={s.switchHint}>Ghi phụ đề trực tiếp vào MP4</small>
-            </div>
-            <Switch checked={captions} onChange={(next) => onSave({ captions: next })} label="Chèn cứng phụ đề (.srt)" />
-          </div>
-
-          <div className={s.popDivider} />
-
-          <div className={s.fieldBlock}>
-            <span className={s.groupLabel}>Thư mục lưu</span>
-            <FolderPicker value={folder} onChange={(next) => onSave({ folder: next })} prefix="Lưu vào" />
           </div>
         </div>
       </Popover>

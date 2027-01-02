@@ -7,11 +7,11 @@ import re
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import HTTPException
 
-from . import config, db, files, tts, video3d
+from . import config, db, files, video_media, workflow_media
 from .events import broker
 from .provider import ProviderError, load_provider_config, provider_client
 
@@ -21,8 +21,64 @@ ENDED = ("failed", "skipped", "canceled")
 RESTART_MESSAGE = "Interrupted by an app restart"
 REMOVE_BACKGROUND_PROMPT = "Remove the background cleanly and preserve the subject, outputting a PNG with transparent background."
 SOURCE_NODE_TYPES = ("image", "kol", "product")
+VIDEO_PRODUCING_TYPES = ("video", "stitchVideo")
+TEXT_ONLY_WORK_TYPES = ("promptPlan", "socialCopy")
+WORK_NODE_TYPES = (
+    "generate",
+    "removeBackground",
+    "promptPlan",
+    "video",
+    "extractFrame",
+    "stitchVideo",
+    "bannerOverlay",
+    "resizeCrop",
+    "socialCopy",
+)
+VALID_VIDEO_RATIOS = ("9:16", "3:4", "4:5", "1:1", "4:3", "16:9")
 MAX_KOL_ASSETS = 3
 MAX_PRODUCT_ASSETS = 5
+
+SOCIAL_COPY_SYSTEM = """You are a senior social-commerce copywriter writing high-converting posts for Vietnamese and global brands.
+Preserve the user's language (default to natural Vietnamese when the brief is in Vietnamese or empty).
+Use any attached reference images, product notes, and KOL notes to keep claims accurate and specific.
+Return ONLY valid JSON with no markdown fences or extra text in this exact structure:
+{
+  "hooks": ["hook 1 (short scroll-stopper)", "hook 2", "hook 3"],
+  "caption": "complete engaging caption tailored to the platform and tone",
+  "cta": "single clear call-to-action line",
+  "hashtags": ["#tag1", "#tag2", "#tag3", "#tag4", "#tag5"]
+}"""
+
+
+def _parse_social_copy(raw: str, platform: str, tone: str) -> dict[str, Any]:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start >= 0 and end > start:
+        try:
+            parsed = json.loads(text[start : end + 1], strict=False)
+            if isinstance(parsed, dict):
+                hooks = [str(h).strip() for h in (parsed.get("hooks") or []) if str(h).strip()][:5]
+                hashtags = [
+                    str(tag).strip() if str(tag).strip().startswith("#") else f"#{str(tag).strip()}"
+                    for tag in (parsed.get("hashtags") or [])
+                    if str(tag).strip()
+                ][:12]
+                caption = str(parsed.get("caption") or "").strip()
+                cta = str(parsed.get("cta") or "").strip()
+                if caption or hooks:
+                    return {
+                        "platform": platform,
+                        "tone": tone,
+                        "hooks": hooks,
+                        "caption": caption or text,
+                        "cta": cta,
+                        "hashtags": hashtags,
+                    }
+        except json.JSONDecodeError:
+            pass
+    return {"platform": platform, "tone": tone, "hooks": [], "caption": text, "cta": "", "hashtags": []}
 
 
 class GraphError(ValueError):
@@ -30,9 +86,14 @@ class GraphError(ValueError):
 
 
 def node_units(node: dict) -> int:
-    if node["type"] == "generate":
-        return max(1, min(4, int((node.get("data") or {}).get("count") or 1)))
-    return 1 if node["type"] in ("removeBackground", "video3d") else 0
+    ntype = node["type"]
+    data = node.get("data") or {}
+    if ntype == "generate":
+        return max(1, min(4, int(data.get("count") or 1)))
+    if ntype == "resizeCrop":
+        ratios = data.get("ratios")
+        return max(1, min(6, len(ratios) if isinstance(ratios, list) and ratios else 1))
+    return 1 if ntype in ("removeBackground", "video", "extractFrame", "stitchVideo", "bannerOverlay") else 0
 
 
 def _edge_groups(node: dict, edges: list[dict], nodes: dict[str, dict]) -> tuple[list[str], list[dict]]:
@@ -165,8 +226,8 @@ def _source_asset_count(source: dict[str, Any]) -> int:
 
 def validate(graph: dict) -> tuple[dict[str, dict], list[dict]]:
     nodes, edges = parse_graph(graph)
-    if not any(node.get("type") in ("generate", "removeBackground", "promptPlan", "video3d") for node in nodes.values()):
-        raise GraphError("Add a Generate, Cutout, Prompt, or 3D Video node")
+    if not any(node.get("type") in WORK_NODE_TYPES for node in nodes.values()):
+        raise GraphError("Hãy thêm ít nhất một bước xử lý (Tạo ảnh, Prompt, Tạo video, Banner, Đa kích cỡ, Caption…)")
 
     for node in nodes.values():
         kind, data = node.get("type"), node.get("data") or {}
@@ -225,10 +286,41 @@ def validate(graph: dict) -> tuple[dict[str, dict], list[dict]]:
             total_refs = sum(_source_asset_count(nodes[sid]) for sid in image_inputs if sid in nodes)
             if total_refs < 1:
                 raise GraphError("Connect an Image, KOL, or Product photo to Cutout")
-        elif kind == "video3d":
+        elif kind == "video":
             total_refs = sum(_source_asset_count(nodes[sid]) for sid in image_inputs if sid in nodes)
             if not prompt_edges and not str(data.get("prompt") or "").strip() and total_refs < 1:
-                raise GraphError("Add a prompt or connect an image source to 3D Video")
+                raise GraphError("Nhập mô tả hoặc nối ảnh đầu vào cho bước Tạo video")
+        elif kind == "extractFrame":
+            pos = str(data.get("position") or "last").strip().lower()
+            if pos not in ("first", "last"):
+                raise GraphError("Vị trí lấy khung hình phải là Đầu hoặc Cuối")
+            if prompt_edges or len(image_inputs) != 1 or nodes.get(image_inputs[0], {}).get("type") not in VIDEO_PRODUCING_TYPES:
+                raise GraphError("Bước Lấy ảnh khung cần nối đúng 1 nguồn Tạo video hoặc Ghép video")
+        elif kind == "stitchVideo":
+            ratio = str(data.get("ratio") or "9:16")
+            if ratio not in VALID_VIDEO_RATIOS:
+                raise GraphError("Tỷ lệ video ghép không hợp lệ")
+            if prompt_edges or not image_inputs:
+                raise GraphError("Bước Ghép video cần nối ít nhất 1 video đầu vào")
+            if any(nodes.get(sid, {}).get("type") not in VIDEO_PRODUCING_TYPES for sid in image_inputs):
+                raise GraphError("Bước Ghép video chỉ nhận đầu vào từ bước Tạo video hoặc Ghép video")
+        elif kind == "bannerOverlay":
+            if prompt_edges or not image_inputs or len(image_inputs) > 2:
+                raise GraphError("Bước Banner & Chữ cần 1 ảnh nền (và tối đa 1 ảnh logo tùy chọn)")
+            if any(nodes.get(sid, {}).get("type") in (*VIDEO_PRODUCING_TYPES, *TEXT_ONLY_WORK_TYPES) for sid in image_inputs):
+                raise GraphError("Bước Banner & Chữ chỉ nhận đầu vào là hình ảnh")
+        elif kind == "resizeCrop":
+            if prompt_edges or len(image_inputs) != 1:
+                raise GraphError("Bước Đa kích cỡ cần nối đúng 1 nguồn hình ảnh")
+            if nodes.get(image_inputs[0], {}).get("type") in (*VIDEO_PRODUCING_TYPES, *TEXT_ONLY_WORK_TYPES):
+                raise GraphError("Bước Đa kích cỡ chỉ nhận đầu vào là hình ảnh")
+            raw_ratios = data.get("ratios")
+            if not isinstance(raw_ratios, list) or not [r for r in raw_ratios if str(r) in VALID_VIDEO_RATIOS]:
+                raise GraphError("Chọn ít nhất 1 tỷ lệ xuất hợp lệ cho bước Đa kích cỡ")
+        elif kind == "socialCopy":
+            has_any_in = bool(image_inputs or prompt_edges)
+            if not has_any_in and not str(data.get("brief") or "").strip():
+                raise GraphError("Nhập ghi chú nội dung hoặc nối ảnh/video vào bước Caption MXH")
         else:
             raise GraphError(f"Unknown node type: {kind}")
 
@@ -330,10 +422,15 @@ class Executor:
     def summary(self, run: dict, rows: list[dict] | None = None) -> dict:
         rows = rows if rows is not None else db.all_rows("SELECT * FROM run_nodes WHERE run_id = ?", (run["id"],))
         nodes, _ = parse_graph(json.loads(run["graph"]))
-        work = [row for row in rows if nodes.get(row["node_id"], {}).get("type") in ("generate", "removeBackground", "promptPlan")]
+        work = [row for row in rows if nodes.get(row["node_id"], {}).get("type") in WORK_NODE_TYPES]
         work.sort(key=lambda row: row["finished_at"] or row["started_at"] or float("inf"))
-        ids = [aid for row in work if nodes.get(row["node_id"], {}).get("type") != "promptPlan" for aid in json.loads(row["outputs"])]
-        outputs = _outputs(ids, db.assets_by_ids(ids))[-12:]
+        ids = [
+            aid
+            for row in work
+            if nodes.get(row["node_id"], {}).get("type") not in TEXT_ONLY_WORK_TYPES
+            for aid in json.loads(row["outputs"])
+        ]
+        outputs = _outputs(ids, db.assets_by_ids(ids))[-16:]
         total = run["total"]
         if total > 0:
             image_work = [row for row in work if node_units(nodes[row["node_id"]]) > 0]
@@ -341,8 +438,8 @@ class Executor:
                 sum((1.0 if row["status"] == "done" else row["progress"]) * node_units(nodes[row["node_id"]]) for row in image_work) / total
             )
         else:
-            plan_work = [row for row in work if nodes.get(row["node_id"], {}).get("type") == "promptPlan"]
-            progress = sum(1.0 if row["status"] == "done" else row["progress"] for row in plan_work) / len(plan_work) if plan_work else 1.0
+            text_work = [row for row in work if nodes.get(row["node_id"], {}).get("type") in TEXT_ONLY_WORK_TYPES]
+            progress = sum(1.0 if row["status"] == "done" else row["progress"] for row in text_work) / len(text_work) if text_work else 1.0
         current = next(
             (
                 {
@@ -432,12 +529,21 @@ class Executor:
         folder: str,
         workflow_id: str | None = None,
         reuse: dict[str, list[str]] | None = None,
+        reuse_states: dict[str, tuple[list[str], str | None]] | None = None,
     ) -> str:
         nodes, _ = validate(graph)
-        reuse = reuse or {}
+        reuse_map: dict[str, tuple[list[str], str | None]] = dict(reuse_states or {})
+        if reuse:
+            for nid, vals in reuse.items():
+                if nid in reuse_map or nid not in nodes:
+                    continue
+                if nodes[nid]["type"] in TEXT_ONLY_WORK_TYPES:
+                    reuse_map[nid] = ([], vals[0] if vals else None)
+                else:
+                    reuse_map[nid] = (list(vals), None)
         run_id, now = db.new_id(), time.time()
         total = sum(node_units(node) for node in nodes.values())
-        done = sum(node_units(nodes[node_id]) for node_id in reuse if node_id in nodes)
+        done = sum(node_units(nodes[node_id]) for node_id in reuse_map if node_id in nodes)
         db.execute(
             "INSERT INTO runs(id, kind, workflow_id, name, graph, folder, status, total, done, created_at) "
             "VALUES(?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
@@ -450,11 +556,9 @@ class Executor:
             elif node["type"] in ("kol", "product"):
                 status = "done"
                 outputs = [str(aid) for aid in (node["data"].get("assets") or []) if aid]
-            elif node_id in reuse:
-                if node["type"] == "promptPlan":
-                    status, outputs, reused_result = "done", [], reuse[node_id][0]
-                else:
-                    status, outputs = "done", reuse[node_id]
+            elif node_id in reuse_map:
+                status = "done"
+                outputs, reused_result = reuse_map[node_id]
             else:
                 status, outputs = "waiting", []
             db.execute(
@@ -473,29 +577,72 @@ class Executor:
         self._advance(run_id)
         return run_id
 
+    def _collect_reusable_states(
+        self,
+        source_run_id: str,
+        nodes: dict[str, dict],
+        exclude_ids: set[str] | None = None,
+    ) -> dict[str, tuple[list[str], str | None]]:
+        excluded = exclude_ids or set()
+        reusable: dict[str, tuple[list[str], str | None]] = {}
+        for row in db.all_rows("SELECT * FROM run_nodes WHERE run_id = ? AND status = 'done'", (source_run_id,)):
+            nid = row["node_id"]
+            if nid in excluded or nid not in nodes or nodes[nid].get("type") in SOURCE_NODE_TYPES:
+                continue
+            ids = [str(aid) for aid in json.loads(row["outputs"] or "[]")]
+            result_str: str | None = row.get("result")
+            assets = db.assets_by_ids(ids) if ids else {}
+            files_ok = all(aid in assets and Path(assets[aid]["path"]).is_file() for aid in ids)
+            if (ids and files_ok) or result_str:
+                reusable[nid] = (ids if files_ok else [], result_str)
+        return reusable
+
     def retry(self, run_id: str, fresh: bool = False) -> str:
         run = db.one("SELECT * FROM runs WHERE id = ?", (run_id,))
         if not run:
             raise GraphError("That run no longer exists")
-        reuse: dict[str, list[str]] = {}
-        if not fresh:
-            for row in db.all_rows("SELECT * FROM run_nodes WHERE run_id = ? AND status = 'done'", (run_id,)):
-                if row.get("result"):
-                    reuse[row["node_id"]] = [row["result"]]
-                    continue
-                ids = json.loads(row["outputs"])
-                assets = db.assets_by_ids(ids)
-                if ids and all(aid in assets and Path(assets[aid]["path"]).is_file() for aid in ids):
-                    reuse[row["node_id"]] = ids
-        nodes, _ = parse_graph(json.loads(run["graph"]))
-        reuse = {nid: ids for nid, ids in reuse.items() if nodes.get(nid, {}).get("type") not in SOURCE_NODE_TYPES}
+        graph = json.loads(run["graph"])
+        nodes, _ = parse_graph(graph)
+        reuse_states = {} if fresh else self._collect_reusable_states(run_id, nodes)
         return self.start(
-            json.loads(run["graph"]),
+            graph,
             kind=run["kind"],
             name=run["name"],
             folder=run["folder"],
             workflow_id=run.get("workflow_id"),
-            reuse=reuse,
+            reuse_states=reuse_states,
+        )
+
+    def rerun_from_node(
+        self,
+        graph: dict,
+        *,
+        kind: str,
+        name: str,
+        folder: str,
+        workflow_id: str | None,
+        from_node_id: str,
+        source_run_id: str,
+    ) -> str:
+        nodes, edges = parse_graph(graph)
+        if from_node_id not in nodes:
+            raise GraphError("Không tìm thấy bước cần chạy lại trong quy trình")
+        downstream: set[str] = {from_node_id}
+        stack = [from_node_id]
+        while stack:
+            cur = stack.pop()
+            for edge in edges:
+                if edge["source"] == cur and edge["target"] not in downstream:
+                    downstream.add(edge["target"])
+                    stack.append(edge["target"])
+        reuse_states = self._collect_reusable_states(source_run_id, nodes, exclude_ids=downstream)
+        return self.start(
+            graph,
+            kind=kind,
+            name=name,
+            folder=folder,
+            workflow_id=workflow_id,
+            reuse_states=reuse_states,
         )
 
     def _advance(self, run_id: str) -> None:
@@ -740,8 +887,28 @@ class Executor:
             self.publish_run(run_id)
             return
 
-        if node["type"] == "video3d":
-            await self._execute_video3d(run_id, node_id, run, data, inputs, input_paths, prompt_edges)
+        if node["type"] == "video":
+            await self._execute_video(run_id, node_id, run, data, inputs, input_paths, prompt_edges)
+            return
+
+        if node["type"] == "extractFrame":
+            await self._execute_extract_frame(run_id, node_id, run, data, input_paths)
+            return
+
+        if node["type"] == "stitchVideo":
+            await self._execute_stitch_video(run_id, node_id, run, data, input_paths)
+            return
+
+        if node["type"] == "bannerOverlay":
+            await self._execute_banner_overlay(run_id, node_id, run, data, input_paths)
+            return
+
+        if node["type"] == "resizeCrop":
+            await self._execute_resize_crop(run_id, node_id, run, data, input_paths)
+            return
+
+        if node["type"] == "socialCopy":
+            await self._execute_social_copy(run_id, node_id, data, inputs, ref_labels, ref_notes, prompt_edges)
             return
 
         folder = save_folder(data.get("folder") or run["folder"])
@@ -897,7 +1064,7 @@ class Executor:
             raise ProviderError("Provider finished without returning an image.")
         self._set_node(run_id, node_id, status="done", progress=1.0, finished_at=time.time())
 
-    async def _execute_video3d(
+    async def _execute_video(
         self,
         run_id: str,
         node_id: str,
@@ -908,7 +1075,7 @@ class Executor:
         prompt_edges: list[dict[str, Any]],
     ) -> None:
         folder = save_folder(data.get("folder") or run["folder"])
-        idea = str(data.get("prompt") or "").strip()
+        prompt_text = str(data.get("prompt") or "").strip()
         if prompt_edges:
             edge = prompt_edges[0]
             src_row = db.one("SELECT result FROM run_nodes WHERE run_id = ? AND node_id = ?", (run_id, edge["source"]))
@@ -918,125 +1085,113 @@ class Executor:
                 slot = _prompt_slot_index(edge.get("sourceHandle"))
                 if isinstance(planned, list) and slot < len(planned):
                     slot_text = str(planned[slot]).strip()
-                    idea = f"{slot_text}\n\n{idea}" if idea else slot_text
-        if not idea:
-            idea = "Create a sleek 3D showcase video highlighting the attached reference image(s) with smooth camera motion."
+                    prompt_text = f"{slot_text}\n\n{prompt_text}" if prompt_text else slot_text
+        if not prompt_text:
+            prompt_text = "Smooth cinematic motion bringing the attached reference frame to life, natural light, subtle ambient audio."
 
-        style = video3d.normalize_style(data.get("style"))
+        mode = str(data.get("mode") or ("frames" if input_paths else "text")).strip().lower()
+        if mode not in ("text", "frames", "ingredients"):
+            mode = "frames" if input_paths else "text"
         aspect = str(data.get("aspect") or "9:16")
-        duration = max(2.0, min(60.0, float(data.get("duration") or 8.0)))
-        fps = max(12, min(60, int(data.get("fps") or 24)))
-        voice = tts.normalize_voice(str(data.get("voice") or tts.DEFAULT_VOICE))
-        bgm = str(data.get("bgm") or "upbeat")
-        hud = bool(data.get("hud", False))
-        captions = bool(data.get("captions", False))
-        asset_ids = [str(a["id"]) for a in inputs if a.get("id")]
+        duration = max(2, min(30, int(float(data.get("duration") or config.DEFAULT_VIDEO_DURATION))))
+        model_override = str(data.get("model") or "").strip() or None
+        refs = input_paths[:3] if mode != "text" else []
+        asset_ids = [str(a["id"]) for a in inputs[:3] if a.get("id")] if mode != "text" else []
 
-        project = db.insert_video3d(
-            name=f"{run['name']} · 3D",
-            idea=idea,
-            style=style,
-            aspect=aspect,
+        self._set_node(run_id, node_id, progress=0.05)
+        self.publish_run(run_id)
+        submitted = await provider_client.submit_video_generation(
+            prompt=prompt_text,
             duration=duration,
-            fps=fps,
+            ratio=aspect,
+            model=model_override,
+            image_paths=refs,
+        )
+        remote_id = submitted.get("remoteJobId")
+        init_status = str(submitted.get("status") or "queued")
+        job = db.insert_video_job(
+            mode=mode,
+            remote_job_id=remote_id,
+            provider_base=str(submitted.get("providerBase") or ""),
+            model=str(submitted.get("model") or ""),
+            prompt=prompt_text,
+            ratio=aspect,
+            duration=duration,
             assets=asset_ids,
-            voice=voice,
-            bgm=bgm,
-            hud=hud,
-            captions=captions,
+            status="running" if init_status == "running" else "queued",
+            remote_status=str(submitted.get("remoteStatus") or init_status),
+            progress=float(submitted.get("progress") or 0.1),
+            remote_video_url=submitted.get("videoUrl"),
             folder=str(folder),
+            error=submitted.get("error"),
         )
-        pid = project["id"]
-        db.update_video3d(pid, status="scripting", progress=0.1)
-        self._set_node(run_id, node_id, progress=0.1)
+        job_id = job["id"]
+
+        video_url = submitted.get("videoUrl") if init_status == "succeeded" else None
+        if not video_url:
+            if init_status == "failed":
+                err = str(submitted.get("error") or "Video generation failed on provider.")
+                db.update_video_job(job_id, status="failed", error=err, finished_at=time.time())
+                raise ProviderError(err)
+            if not remote_id:
+                raise ProviderError("Video API response did not include a job ID or video URL.")
+            try:
+                for poll_idx in range(240):
+                    await asyncio.sleep(3.0)
+                    polled = await provider_client.query_video_generation(
+                        str(remote_id),
+                        api_base_override=str(submitted.get("providerBase") or "") or None,
+                    )
+                    p_status = str(polled.get("status") or "running")
+                    p_prog = max(0.15, min(0.88, float(polled.get("progress") or (0.15 + poll_idx * 0.01))))
+                    db.update_video_job(
+                        job_id, status="running", remote_status=str(polled.get("remoteStatus") or p_status), progress=p_prog
+                    )
+                    self._set_node(run_id, node_id, progress=p_prog)
+                    self.publish_run(run_id)
+                    if p_status == "succeeded":
+                        video_url = polled.get("videoUrl")
+                        break
+                    if p_status == "failed":
+                        err = str(polled.get("error") or "Video generation failed on provider.")
+                        db.update_video_job(job_id, status="failed", error=err, finished_at=time.time())
+                        raise ProviderError(err)
+                    if p_status == "canceled":
+                        db.update_video_job(job_id, status="canceled", finished_at=time.time())
+                        raise GraphError("Video job was canceled on provider.")
+            except asyncio.CancelledError:
+                await provider_client.cancel_video_generation(
+                    str(remote_id),
+                    api_base_override=str(submitted.get("providerBase") or "") or None,
+                )
+                db.update_video_job(job_id, status="canceled", finished_at=time.time())
+                raise
+
+        if not video_url:
+            err = "Video generation timed out before returning a video URL."
+            db.update_video_job(job_id, status="failed", error=err, finished_at=time.time())
+            raise ProviderError(err)
+
+        self._set_node(run_id, node_id, progress=0.92)
         self.publish_run(run_id)
-
-        scenes = await video3d.generate_script(idea=idea, style=style, aspect=aspect, duration=duration, image_paths=input_paths)
-        db.update_video3d(pid, script=scenes, status="generating", progress=0.25)
-        self._set_node(run_id, node_id, progress=0.25)
-        self.publish_run(run_id)
-
-        scene_ids = list({str(sc.get("imageAssetId") or "").strip() for sc in scenes if sc.get("imageAssetId")})
-        found_scene_assets = db.assets_by_ids(scene_ids) if scene_ids else {}
-        scene_asset_map = {
-            aid: Path(found_scene_assets[aid]["path"])
-            for aid in scene_ids
-            if aid in found_scene_assets and Path(found_scene_assets[aid]["path"]).is_file()
-        }
-        built = await video3d.build_and_validate_scene(
-            project_id=pid,
-            idea=idea,
-            style=style,
-            scenes=scenes,
-            aspect=aspect,
-            duration=duration,
-            fps=fps,
-            asset_paths=input_paths,
-            scene_asset_map=scene_asset_map,
-        )
-        db.update_video3d(
-            pid,
-            thumb_path=built.get("firstFrame"),
-            sheet_path=built.get("sheet"),
-            status="rendering",
-            progress=0.45,
-        )
-        self._set_node(run_id, node_id, progress=0.45)
-        self.publish_run(run_id)
-
-        if not video3d.is_playwright_available() or not video3d.is_ffmpeg_available():
-            raise GraphError("3D MP4 rendering requires Playwright Chromium and FFmpeg inside the runtime container.")
-
-        ws = video3d.workspace_dir(pid)
-        voice_path: Path | None = None
-        if voice != "none" and scenes and tts.is_tts_available():
-            vo = await tts.synthesize_storyboard_voiceover(scenes, voice=voice, rate="+6%", work_dir=ws)
-            voice_path = Path(vo["audioPath"])
-            scenes = list(vo["scenes"])
-            duration = float(vo["duration"])
-            w, h = video3d.video_dimensions(aspect)
-            frames = max(fps, int(round(duration * fps)))
-            video3d.write_scene_workspace(
-                ws,
-                settings={"width": w, "height": h, "fps": fps, "frames": frames, "hud": hud, "style": style},
-                scenes=scenes,
-                asset_paths=input_paths,
-                scene_asset_map=scene_asset_map,
+        config.VIDEO_JOBS_DIR.mkdir(parents=True, exist_ok=True)
+        staged = config.VIDEO_JOBS_DIR / f"{job_id}.mp4"
+        try:
+            await provider_client.download_video_to_path(
+                str(video_url),
+                staged,
+                api_base_override=str(submitted.get("providerBase") or "") or None,
             )
-            db.update_video3d(pid, script=scenes, duration=duration)
+            filename = f"{slug(prompt_text)}-{time.strftime('%Y%m%d-%H%M%S')}.mp4"
+            target = await asyncio.to_thread(files.save_video, staged, folder, filename)
+        finally:
+            staged.unlink(missing_ok=True)
 
-        bgm_path = (
-            await asyncio.to_thread(tts.generate_builtin_bgm, bgm, duration + 1.0, ws / f"bgm_{bgm}.mp3")
-            if bgm in ("upbeat", "ambient")
-            else None
-        )
+        thumb_candidate = config.VIDEO_JOBS_DIR / f"{job_id}.jpg"
+        has_thumb = await asyncio.to_thread(video_media.extract_thumbnail, target, thumb_candidate)
+        thumb_path = str(thumb_candidate) if has_thumb else None
 
-        loop = asyncio.get_running_loop()
-
-        def _report(frac: float) -> None:
-            pct = 0.45 + 0.50 * max(0.0, min(1.0, frac))
-
-            def _apply() -> None:
-                db.update_video3d(pid, progress=pct)
-                self._set_node(run_id, node_id, progress=pct)
-                self.publish_run(run_id)
-
-            loop.call_soon_threadsafe(_apply)
-
-        rendered = await asyncio.to_thread(
-            video3d.render_scene,
-            ws,
-            "video",
-            captions=captions,
-            hud=hud,
-            scenes=scenes,
-            audio_path=voice_path,
-            bgm_path=bgm_path,
-            on_progress=_report,
-        )
-        filename = f"{slug(idea)}-{time.strftime('%Y%m%d-%H%M%S')}-3d.mp4"
-        target = await asyncio.to_thread(files.save_video, Path(rendered["video"]), folder, filename)
-        w, h = video3d.video_dimensions(aspect)
+        w, h = video_media.video_dimensions(aspect)
         asset = db.insert_asset(
             str(target),
             "video",
@@ -1044,32 +1199,62 @@ class Executor:
             h,
             False,
             {
-                "kind": "video3d",
-                "projectId": pid,
+                "kind": "video_api",
+                "jobId": job_id,
                 "name": target.name,
-                "style": style,
-                "aspect": aspect,
+                "model": job.get("model") or "",
+                "prompt": prompt_text,
+                "ratio": aspect,
                 "duration": duration,
-                "fps": fps,
                 "createdAt": time.time(),
             },
         )
-        db.update_video3d(
-            pid,
+        updated = db.update_video_job(
+            job_id,
             status="done",
+            remote_status="succeeded",
             progress=1.0,
+            remote_video_url=str(video_url),
             video_path=str(target),
-            thumb_path=rendered.get("firstFrame"),
-            sheet_path=rendered.get("sheet"),
+            thumb_path=thumb_path,
+            error=None,
+            finished_at=time.time(),
         )
         db.upsert_folder(str(folder), folder.name, touch=True)
         broker.publish("folder", {"path": str(folder)})
+        if updated:
+            broker.publish(
+                "video_job",
+                {
+                    "id": updated["id"],
+                    "projectId": updated.get("project_id"),
+                    "mode": updated.get("mode") or "text",
+                    "cameraMotion": updated.get("camera_motion") or "",
+                    "favorite": bool(updated.get("favorite")),
+                    "sourceJobId": updated.get("source_job_id"),
+                    "remoteJobId": updated.get("remote_job_id"),
+                    "model": updated.get("model") or "",
+                    "prompt": updated.get("prompt") or "",
+                    "ratio": updated.get("ratio") or "16:9",
+                    "duration": int(updated.get("duration") or 8),
+                    "assets": [asset_json(a) for a in inputs[:3] if a.get("id")] if mode != "text" else [],
+                    "status": "done",
+                    "remoteStatus": "succeeded",
+                    "progress": 1.0,
+                    "videoUrl": files.file_url(target),
+                    "remoteVideoUrl": str(video_url),
+                    "thumbUrl": files.file_url(thumb_path) if thumb_path else None,
+                    "folder": str(folder),
+                    "error": None,
+                    "createdAt": updated["created_at"],
+                    "updatedAt": updated["updated_at"],
+                    "finishedAt": updated.get("finished_at"),
+                },
+            )
         result_payload = {
-            "projectId": pid,
+            "jobId": job_id,
             "videoUrl": files.file_url(target),
-            "thumbUrl": files.file_url(rendered["firstFrame"]) if rendered.get("firstFrame") else None,
-            "sheetUrl": files.file_url(rendered["sheet"]) if rendered.get("sheet") else None,
-            "sceneUrl": f"/api/video3d/{pid}/scene/case/index.html",
+            "thumbUrl": files.file_url(thumb_path) if thumb_path else None,
             "name": target.name,
         }
         db.execute("UPDATE runs SET done = done + 1 WHERE id = ?", (run_id,))
@@ -1080,6 +1265,254 @@ class Executor:
             outputs=json.dumps([asset["id"]]),
             result=json.dumps(result_payload, ensure_ascii=False),
             progress=1.0,
+            finished_at=time.time(),
+        )
+        self.publish_run(run_id)
+
+    async def _execute_extract_frame(
+        self,
+        run_id: str,
+        node_id: str,
+        run: dict[str, Any],
+        data: dict[str, Any],
+        input_paths: list[Path],
+    ) -> None:
+        if not input_paths:
+            raise GraphError("Bước Lấy ảnh khung chưa có video đầu vào")
+        if not video_media.is_ffmpeg_available():
+            raise GraphError("Cần FFmpeg trong container để trích xuất khung hình")
+        position_raw = str(data.get("position") or "last").strip().lower()
+        position: Literal["first", "last"] = "first" if position_raw == "first" else "last"
+        folder = save_folder(data.get("folder") or run["folder"])
+        config.VIDEO_JOBS_DIR.mkdir(parents=True, exist_ok=True)
+        staged = config.VIDEO_JOBS_DIR / f"frame-{db.new_id()}.png"
+        try:
+            ok = await asyncio.to_thread(video_media.extract_frame, input_paths[0], staged, position=position)
+            if not ok:
+                raise GraphError("Không thể trích xuất khung hình từ video nguồn")
+            frame_bytes = await asyncio.to_thread(staged.read_bytes)
+        finally:
+            staged.unlink(missing_ok=True)
+        meta = {"kind": "extractFrame", "position": position, "createdAt": time.time()}
+        filename = f"{slug(input_paths[0].stem, 32)}-{position}-frame-{time.strftime('%Y%m%d-%H%M%S')}.png"
+        target, width, height, alpha = await asyncio.to_thread(files.save_result, frame_bytes, folder, filename, meta, False)
+        asset = db.insert_asset(
+            str(target), "generated", width, height, alpha, {**meta, "name": target.name, "width": width, "height": height}
+        )
+        db.upsert_folder(str(folder), folder.name, touch=True)
+        broker.publish("folder", {"path": str(folder)})
+        db.execute("UPDATE runs SET done = done + 1 WHERE id = ?", (run_id,))
+        self._set_node(run_id, node_id, status="done", outputs=json.dumps([asset["id"]]), progress=1.0, finished_at=time.time())
+        self.publish_run(run_id)
+
+    async def _execute_stitch_video(
+        self,
+        run_id: str,
+        node_id: str,
+        run: dict[str, Any],
+        data: dict[str, Any],
+        input_paths: list[Path],
+    ) -> None:
+        clip_paths = [p for p in input_paths if p.is_file()]
+        if not clip_paths:
+            raise GraphError("Bước Ghép video không tìm thấy file MP4 hợp lệ")
+        if not video_media.is_ffmpeg_available():
+            raise GraphError("Cần FFmpeg trong container để ghép video")
+        ratio = str(data.get("ratio") or "9:16")
+        fps = 24 if int(data.get("fps") or 30) == 24 else 30
+        folder = save_folder(data.get("folder") or run["folder"])
+        config.VIDEO_JOBS_DIR.mkdir(parents=True, exist_ok=True)
+        staged = config.VIDEO_JOBS_DIR / f"stitch-{db.new_id()}.mp4"
+        self._set_node(run_id, node_id, progress=0.25)
+        self.publish_run(run_id)
+        try:
+            await asyncio.to_thread(video_media.stitch_clips, clip_paths, staged, ratio=ratio, fps=fps)
+            filename = f"video-ghep-{len(clip_paths)}canh-{time.strftime('%Y%m%d-%H%M%S')}.mp4"
+            target = await asyncio.to_thread(files.save_video, staged, folder, filename)
+        finally:
+            staged.unlink(missing_ok=True)
+        thumb_candidate = config.VIDEO_JOBS_DIR / f"stitch-{target.stem}.jpg"
+        has_thumb = await asyncio.to_thread(video_media.extract_thumbnail, target, thumb_candidate)
+        thumb_path = str(thumb_candidate) if has_thumb else None
+        w, h = video_media.video_dimensions(ratio)
+        asset = db.insert_asset(
+            str(target),
+            "video",
+            w,
+            h,
+            False,
+            {
+                "kind": "stitchVideo",
+                "name": target.name,
+                "clipCount": len(clip_paths),
+                "ratio": ratio,
+                "fps": fps,
+                "createdAt": time.time(),
+            },
+        )
+        db.upsert_folder(str(folder), folder.name, touch=True)
+        broker.publish("folder", {"path": str(folder)})
+        result_payload = {
+            "videoUrl": files.file_url(target),
+            "thumbUrl": files.file_url(thumb_path) if thumb_path else None,
+            "name": target.name,
+            "clipCount": len(clip_paths),
+        }
+        db.execute("UPDATE runs SET done = done + 1 WHERE id = ?", (run_id,))
+        self._set_node(
+            run_id,
+            node_id,
+            status="done",
+            outputs=json.dumps([asset["id"]]),
+            result=json.dumps(result_payload, ensure_ascii=False),
+            progress=1.0,
+            finished_at=time.time(),
+        )
+        self.publish_run(run_id)
+
+    async def _execute_banner_overlay(
+        self,
+        run_id: str,
+        node_id: str,
+        run: dict[str, Any],
+        data: dict[str, Any],
+        input_paths: list[Path],
+    ) -> None:
+        if not input_paths:
+            raise GraphError("Bước Banner & Chữ chưa có ảnh nền đầu vào")
+        folder = save_folder(data.get("folder") or run["folder"])
+        headline = str(data.get("headline") or "").strip()
+        subtext = str(data.get("subtext") or "").strip()
+        badge = str(data.get("badge") or "").strip()
+        cta = str(data.get("cta") or "").strip()
+        brand = str(data.get("brand") or "").strip()
+        pos_raw = str(data.get("position") or "bottom").strip().lower()
+        position = pos_raw if pos_raw in ("bottom", "top", "center") else "bottom"
+        theme_raw = str(data.get("theme") or "dark").strip().lower()
+        theme = theme_raw if theme_raw in ("dark", "light", "promo", "luxury") else "dark"
+        logo_path = input_paths[1] if len(input_paths) > 1 and input_paths[1].is_file() else None
+        png_bytes = await asyncio.to_thread(
+            workflow_media.render_banner_overlay,
+            input_paths[0],
+            headline=headline,
+            subtext=subtext,
+            badge=badge,
+            cta=cta,
+            brand=brand,
+            position=position,  # type: ignore[arg-type]
+            theme=theme,  # type: ignore[arg-type]
+            logo_path=logo_path,
+        )
+        meta = {"kind": "bannerOverlay", "headline": headline, "theme": theme, "position": position, "createdAt": time.time()}
+        filename = f"banner-{slug(headline or input_paths[0].stem, 28)}-{time.strftime('%Y%m%d-%H%M%S')}.png"
+        target, width, height, alpha = await asyncio.to_thread(files.save_result, png_bytes, folder, filename, meta, False)
+        asset = db.insert_asset(
+            str(target), "generated", width, height, alpha, {**meta, "name": target.name, "width": width, "height": height}
+        )
+        db.upsert_folder(str(folder), folder.name, touch=True)
+        broker.publish("folder", {"path": str(folder)})
+        db.execute("UPDATE runs SET done = done + 1 WHERE id = ?", (run_id,))
+        self._set_node(run_id, node_id, status="done", outputs=json.dumps([asset["id"]]), progress=1.0, finished_at=time.time())
+        self.publish_run(run_id)
+
+    async def _execute_resize_crop(
+        self,
+        run_id: str,
+        node_id: str,
+        run: dict[str, Any],
+        data: dict[str, Any],
+        input_paths: list[Path],
+    ) -> None:
+        if not input_paths:
+            raise GraphError("Bước Đa kích cỡ chưa có ảnh đầu vào")
+        raw_ratios = data.get("ratios")
+        ratios = [str(r) for r in (raw_ratios if isinstance(raw_ratios, list) else []) if str(r) in VALID_VIDEO_RATIOS][:6]
+        if not ratios:
+            raise GraphError("Chọn ít nhất 1 tỷ lệ xuất hợp lệ cho bước Đa kích cỡ")
+        fit_raw = str(data.get("fit") or "cover").strip().lower()
+        fit = "contain" if fit_raw == "contain" else "cover"
+        folder = save_folder(data.get("folder") or run["folder"])
+        outputs: list[str] = []
+        stem = slug(input_paths[0].stem, 24)
+        for idx, ratio in enumerate(ratios, start=1):
+            if run_id in self.canceled:
+                raise asyncio.CancelledError
+            png_bytes, tw, th = await asyncio.to_thread(
+                workflow_media.render_resize_variant,
+                input_paths[0],
+                ratio=ratio,
+                fit=fit,  # type: ignore[arg-type]
+            )
+            rtag = ratio.replace(":", "x")
+            meta = {"kind": "resizeCrop", "ratio": ratio, "fit": fit, "createdAt": time.time()}
+            filename = f"{stem}-{rtag}-{time.strftime('%Y%m%d-%H%M%S')}.png"
+            target, width, height, alpha = await asyncio.to_thread(files.save_result, png_bytes, folder, filename, meta, False)
+            asset = db.insert_asset(
+                str(target),
+                "generated",
+                width,
+                height,
+                alpha,
+                {**meta, "name": target.name, "width": tw, "height": th},
+            )
+            outputs.append(asset["id"])
+            db.execute("UPDATE runs SET done = done + 1 WHERE id = ?", (run_id,))
+            self._set_node(run_id, node_id, outputs=json.dumps(outputs), progress=idx / len(ratios))
+            self.publish_run(run_id)
+        db.upsert_folder(str(folder), folder.name, touch=True)
+        broker.publish("folder", {"path": str(folder)})
+        self._set_node(run_id, node_id, status="done", outputs=json.dumps(outputs), progress=1.0, finished_at=time.time())
+        self.publish_run(run_id)
+
+    async def _execute_social_copy(
+        self,
+        run_id: str,
+        node_id: str,
+        data: dict[str, Any],
+        inputs: list[dict[str, Any]],
+        ref_labels: list[str],
+        ref_notes: list[str],
+        prompt_edges: list[dict[str, Any]],
+    ) -> None:
+        platform = str(data.get("platform") or "tiktok").strip().lower()
+        tone = str(data.get("tone") or "sales").strip().lower()
+        brief = str(data.get("brief") or "").strip()
+        image_paths: list[Path] = []
+        for asset in inputs:
+            p = Path(asset["path"])
+            if p.suffix.lower() in config.IMAGE_EXTENSIONS and p.is_file():
+                image_paths.append(p)
+        image_paths = image_paths[:4]
+
+        context_lines = [
+            f"Platform: {platform}",
+            f"Tone: {tone}",
+        ]
+        if brief:
+            context_lines.append(f"Brand/Offer brief:\n{brief}")
+        if ref_labels:
+            context_lines.append(f"Attached media labels: {', '.join(ref_labels)}")
+        if ref_notes:
+            context_lines.extend(ref_notes)
+        if prompt_edges:
+            edge = prompt_edges[0]
+            src_row = db.one("SELECT result FROM run_nodes WHERE run_id = ? AND node_id = ?", (run_id, edge["source"]))
+            if src_row and src_row.get("result"):
+                try:
+                    planned = json.loads(src_row["result"]).get("prompts") or []
+                    if planned:
+                        context_lines.append(f"Campaign prompt context:\n{str(planned[0])[:1000]}")
+                except (ValueError, TypeError):
+                    pass
+
+        raw = await provider_client.enhance("\n\n".join(context_lines), image_paths, SOCIAL_COPY_SYSTEM, max_tokens=1600)
+        parsed = _parse_social_copy(raw, platform, tone)
+        self._set_node(
+            run_id,
+            node_id,
+            status="done",
+            progress=1.0,
+            result=json.dumps(parsed, ensure_ascii=False),
             finished_at=time.time(),
         )
         self.publish_run(run_id)

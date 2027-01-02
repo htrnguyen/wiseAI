@@ -14,6 +14,11 @@ from app.provider import (
     ProviderClient,
     ProviderConfig,
     ProviderError,
+    _compact_video_prompt,
+    _extract_video_result_fields,
+    _model_fixed_duration,
+    _video_base_candidates,
+    _video_endpoint_urls,
     build_litellm_kwargs,
     classify_models,
     load_provider_config,
@@ -132,8 +137,136 @@ class ProviderConfigTests(unittest.TestCase):
             result["imageModels"],
             ["daongocson12022004/gpt-image-2.5", "knqkling/Kling-Image", "wowztools/nano-banana-pro"],
         )
+        self.assertEqual(result["videoModels"], ["darlack13/Veo-3.1-Lite-720p-8s"])
         self.assertEqual(result["textModels"], ["gpt-5.5"])
         self.assertEqual(result["total"], 7)
+
+    def test_video_endpoint_isolation_and_key_masking(self) -> None:
+        save_provider_config(
+            {
+                "image": {"apiBase": "https://img.example.com/v1", "apiKey": "sk-img-secret-1111", "model": "img-1"},
+                "video": {"apiBase": "https://api.xah.io/v2/", "apiKey": "sk-vid-secret-9999", "model": "darlack13/Veo-3.1-Lite-720p-8s"},
+            }
+        )
+        cfg = load_provider_config()
+        self.assertEqual(cfg.video_api_base, "https://api.xah.io/v2")
+        self.assertEqual(cfg.video_api_key, "sk-vid-secret-9999")
+        self.assertEqual(cfg.api_base, "https://img.example.com/v1")
+        self.assertEqual(cfg.api_key, "sk-img-secret-1111")
+
+        status = public_status(cfg)
+        self.assertNotIn("sk-vid-secret-9999", str(status))
+        self.assertTrue(status["endpoints"]["video"]["configured"])
+        self.assertEqual(status["endpoints"]["video"]["apiKeyPreview"], mask_api_key("sk-vid-secret-9999"))
+        self.assertEqual(status["videoModel"], "darlack13/Veo-3.1-Lite-720p-8s")
+
+        # copyKeyFrom: video -> llm and clearing video key keeps image/llm intact
+        save_provider_config({"llm": {"copyKeyFrom": "video"}, "video": {"clearApiKey": True}})
+        after = load_provider_config()
+        self.assertEqual(after.llm_api_key, "sk-vid-secret-9999")
+        self.assertFalse(after.video_has_stored_key)
+        self.assertEqual(after.api_key, "sk-img-secret-1111")
+
+    def test_video_endpoint_urls_and_result_extraction(self) -> None:
+        self.assertEqual(
+            _video_endpoint_urls("https://api.xah.io/v2"),
+            (
+                "https://api.xah.io/v2/video_generation",
+                "https://api.xah.io/v2/query/video_generation/{job_id}",
+                "https://api.xah.io/v2/video_generation/{job_id}",
+            ),
+        )
+        self.assertEqual(
+            _video_endpoint_urls("https://api.xah.io"),
+            (
+                "https://api.xah.io/v2/video_generation",
+                "https://api.xah.io/v2/query/video_generation/{job_id}",
+                "https://api.xah.io/v2/video_generation/{job_id}",
+            ),
+        )
+        self.assertEqual(
+            _video_endpoint_urls("https://api.xah.io/v2/video_generation"),
+            (
+                "https://api.xah.io/v2/video_generation",
+                "https://api.xah.io/v2/query/video_generation/{job_id}",
+                "https://api.xah.io/v2/video_generation/{job_id}",
+            ),
+        )
+
+        parsed = _extract_video_result_fields(
+            {
+                "task_id": "job_123",
+                "status": "succeeded",
+                "progress": 100,
+                "output": {"video": {"url": "https://cdn.example.com/out.mp4"}},
+                "cover_url": "https://cdn.example.com/cover.jpg",
+            }
+        )
+        self.assertEqual(parsed["remoteJobId"], "job_123")
+        self.assertEqual(parsed["status"], "succeeded")
+        self.assertEqual(parsed["progress"], 1.0)
+        self.assertEqual(parsed["videoUrl"], "https://cdn.example.com/out.mp4")
+        self.assertEqual(parsed["thumbUrl"], "https://cdn.example.com/cover.jpg")
+
+        nested = _extract_video_result_fields({"data": {"id": "j9", "state": "processing", "progress": 42}})
+        self.assertEqual(nested["remoteJobId"], "j9")
+        self.assertEqual(nested["status"], "running")
+        self.assertAlmostEqual(nested["progress"], 0.42)
+
+        failed = _extract_video_result_fields({"id": "j0", "status": "failed", "error": {"message": "Quota exceeded"}})
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["error"], "Quota exceeded")
+
+        self.assertEqual(
+            _video_base_candidates("https://api.xah.io/v1"),
+            ["https://api.xah.io/v1", "https://api.xah.io/v2"],
+        )
+        self.assertEqual(_video_base_candidates("https://api.xah.io/v2"), ["https://api.xah.io/v2"])
+
+        xah_failed = _extract_video_result_fields(
+            {
+                "base_resp": {"status_code": 0, "status_msg": "success"},
+                "task": {
+                    "task_id": "job_1",
+                    "status": "failed",
+                    "error": {"code": "expired", "message": "The media job result has expired."},
+                },
+            }
+        )
+        self.assertEqual(xah_failed["remoteJobId"], "job_1")
+        self.assertEqual(xah_failed["status"], "failed")
+        self.assertEqual(xah_failed["error"], "The media job result has expired.")
+
+        xah_rel = _extract_video_result_fields(
+            {
+                "base_resp": {"status_code": 0, "status_msg": "success"},
+                "task": {
+                    "task_id": "job_2",
+                    "status": "succeeded",
+                    "video_url": "/v2/video_generation/job_2/content",
+                },
+            },
+            origin="https://api.xah.io",
+        )
+        self.assertEqual(xah_rel["videoUrl"], "https://api.xah.io/v2/video_generation/job_2/content")
+
+        base_resp_err = _extract_video_result_fields({"base_resp": {"status_code": 1004, "status_msg": "insufficient balance"}})
+        self.assertEqual(base_resp_err["status"], "failed")
+        self.assertEqual(base_resp_err["error"], "insufficient balance")
+
+        self.assertEqual(_model_fixed_duration("darlack13/Veo-3.1-Lite-720p-8s"), 8)
+        self.assertIsNone(_model_fixed_duration("veo-3"))
+
+        long_scene = " ".join(f"Sentence {i} describes a calm ocean wave hitting warm golden rocks at sunset." for i in range(60))
+        with_neg = f"{long_scene} Negative Constraints (recommended to include): Negative prompt: blurry, watermark, jitter."
+        compacted_neg = _compact_video_prompt(with_neg, len(long_scene) + 5)
+        self.assertNotIn("Negative Constraints", compacted_neg)
+        self.assertLessEqual(len(compacted_neg), len(long_scene) + 5)
+
+        compacted_cut = _compact_video_prompt(long_scene, 1200)
+        self.assertLessEqual(len(compacted_cut), 1200)
+        self.assertTrue(compacted_cut.endswith("."))
+        self.assertEqual(_compact_video_prompt("A" * 500, 200), "A" * 200)
 
 
 class ProviderClientAsyncTests(unittest.IsolatedAsyncioTestCase):
@@ -839,7 +972,7 @@ class ProviderClientAsyncTests(unittest.IsolatedAsyncioTestCase):
         pub = public_status(cfg2)
         pub_json = json.dumps(pub)
         self.assertNotIn("sk-llm-secret-1111", pub_json)
-        self.assertEqual(set(pub["endpoints"].keys()), {"llm", "image"})
+        self.assertEqual(set(pub["endpoints"].keys()), {"llm", "image", "video"})
         self.assertEqual(pub["endpoints"]["llm"]["apiKeyPreview"], "sk-•••1111")
         self.assertEqual(pub["endpoints"]["image"]["apiKeyPreview"], "sk-•••1111")
 
@@ -1102,6 +1235,224 @@ class ProviderClientAsyncTests(unittest.IsolatedAsyncioTestCase):
         # Primary tries twice (full params -> minimal no-background), 0 LLM rewrites, then immediate fallback.
         self.assertEqual(calls, [("gpt-image-2", True), ("gpt-image-2", False), ("gpt-image-2.6", True)])
         mock_audit.assert_not_awaited()
+
+    async def test_video_generation_submit_query_cancel_and_redirect_download(self) -> None:
+        save_provider_config(
+            {
+                "video": {
+                    "apiBase": "https://api.xah.io/v2",
+                    "apiKey": "sk-xah-test-secret",
+                    "model": "darlack13/Veo-3.1-Lite-720p-8s",
+                }
+            }
+        )
+
+        class _FakeResp:
+            def __init__(self, status: int, body: bytes = b"", headers: dict[str, str] | None = None) -> None:
+                self.status = status
+                self._body = body
+                self.headers = headers or {}
+                self.content = self
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            async def read(self) -> bytes:
+                return self._body
+
+            async def iter_chunked(self, _size: int):
+                if self._body:
+                    yield self._body
+
+        recorded_calls: list[tuple[str, str, dict[str, str], object]] = []
+
+        class _FakeSession:
+            def post(self, url: str, headers=None, json=None, **_kw):
+                recorded_calls.append(("POST", url, dict(headers or {}), json))
+                return _FakeResp(200, b'{"task_id":"vid_abc","status":"queued"}')
+
+            def get(self, url: str, headers=None, **_kw):
+                recorded_calls.append(("GET", url, dict(headers or {}), None))
+                if "/query/video_generation/vid_abc" in url:
+                    return _FakeResp(200, b'{"id":"vid_abc","status":"succeeded","video_url":"https://api.xah.io/files/vid_abc.mp4"}')
+                if url == "https://api.xah.io/files/vid_abc.mp4":
+                    return _FakeResp(302, b"", {"Location": "https://cdn.other.example/vid_abc.mp4"})
+                return _FakeResp(200, b"fake-mp4-bytes")
+
+            def delete(self, url: str, headers=None, **_kw):
+                recorded_calls.append(("DELETE", url, dict(headers or {}), None))
+                return _FakeResp(200, b'{"ok":true}')
+
+            async def close(self) -> None:
+                pass
+
+        self.client._session = _FakeSession()  # type: ignore[assignment]
+        sub = await self.client.submit_video_generation(prompt="A mountain sunrise", duration=8, ratio="16:9")
+        self.assertEqual(sub["remoteJobId"], "vid_abc")
+        self.assertEqual(sub["status"], "queued")
+        self.assertEqual(recorded_calls[0][1], "https://api.xah.io/v2/video_generation")
+        self.assertEqual(
+            recorded_calls[0][3],
+            {
+                "model": "darlack13/Veo-3.1-Lite-720p-8s",
+                "content": [{"type": "text", "text": "A mountain sunrise"}],
+                "duration": 8,
+                "ratio": "16:9",
+            },
+        )
+
+        polled = await self.client.query_video_generation("vid_abc")
+        self.assertEqual(polled["status"], "succeeded")
+        self.assertEqual(polled["videoUrl"], "https://api.xah.io/files/vid_abc.mp4")
+
+        dest = Path(self.tmp.name) / "video.mp4"
+        await self.client.download_video_to_path("https://api.xah.io/files/vid_abc.mp4", dest)
+        self.assertEqual(dest.read_bytes(), b"fake-mp4-bytes")
+        # Redirected cross-host request MUST NOT leak Authorization header!
+        same_host_headers = recorded_calls[2][2]
+        cross_host_headers = recorded_calls[3][2]
+        self.assertIn("Authorization", same_host_headers)
+        self.assertNotIn("Authorization", cross_host_headers)
+
+        canceled = await self.client.cancel_video_generation("vid_abc")
+        self.assertTrue(canceled)
+        self.assertEqual(recorded_calls[4][0], "DELETE")
+        self.assertEqual(recorded_calls[4][1], "https://api.xah.io/v2/video_generation/vid_abc")
+
+    async def test_video_generation_v1_to_v2_fallback_and_task_content_url(self) -> None:
+        save_provider_config(
+            {
+                "video": {
+                    "apiBase": "https://api.xah.io/v1",
+                    "apiKey": "sk-xah-test-secret",
+                    "model": "darlack13/Veo-3.1-Lite-720p-8s",
+                }
+            }
+        )
+
+        class _FakeResp:
+            def __init__(self, status: int, body: bytes = b"") -> None:
+                self.status = status
+                self._body = body
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            async def read(self) -> bytes:
+                return self._body
+
+        recorded: list[tuple[str, str]] = []
+
+        class _FakeSession:
+            def post(self, url: str, **_kw):
+                recorded.append(("POST", url))
+                if url == "https://api.xah.io/v1/video_generation":
+                    return _FakeResp(404, b'{"error":{"message":"The endpoint is not available.","type":"not_found_error"}}')
+                return _FakeResp(
+                    200,
+                    b'{"base_resp":{"status_code":0,"status_msg":"success"},"task":{"task_id":"job_fallback_1","status":"queued"}}',
+                )
+
+            def get(self, url: str, **_kw):
+                recorded.append(("GET", url))
+                return _FakeResp(
+                    200,
+                    b'{"base_resp":{"status_code":0,"status_msg":"success"},"task":{"task_id":"job_fallback_1","status":"succeeded"}}',
+                )
+
+            async def close(self) -> None:
+                pass
+
+        self.client._session = _FakeSession()  # type: ignore[assignment]
+        sub = await self.client.submit_video_generation(prompt="A calm lake", duration=8, ratio="16:9")
+        self.assertEqual(sub["remoteJobId"], "job_fallback_1")
+        self.assertEqual(sub["providerBase"], "https://api.xah.io/v2")
+        self.assertEqual(
+            recorded[:2],
+            [
+                ("POST", "https://api.xah.io/v1/video_generation"),
+                ("POST", "https://api.xah.io/v2/video_generation"),
+            ],
+        )
+
+        polled = await self.client.query_video_generation("job_fallback_1", api_base_override=sub["providerBase"])
+        self.assertEqual(polled["status"], "succeeded")
+        self.assertEqual(polled["videoUrl"], "https://api.xah.io/v2/video_generation/job_fallback_1/content")
+
+    async def test_video_generation_400_retries_compacted_prompt_and_fixed_duration(self) -> None:
+        save_provider_config(
+            {
+                "video": {
+                    "apiBase": "https://api.xah.io/v2",
+                    "apiKey": "sk-xah-test-secret",
+                    "model": "darlack13/Veo-3.1-Lite-720p-8s",
+                }
+            }
+        )
+
+        class _FakeResp:
+            def __init__(self, status: int, body: bytes = b"") -> None:
+                self.status = status
+                self._body = body
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            async def read(self) -> bytes:
+                return self._body
+
+        sent_payloads: list[dict[str, object]] = []
+
+        class _RetrySuccessSession:
+            def post(self, _url: str, json=None, **_kw):
+                sent_payloads.append(dict(json or {}))
+                if len(sent_payloads) == 1:
+                    return _FakeResp(400, b'{"error":{"message":"The video request is invalid."}}')
+                return _FakeResp(
+                    200,
+                    b'{"base_resp":{"status_code":0,"status_msg":"success"},"task":{"task_id":"job_ok_400","status":"queued"}}',
+                )
+
+            async def close(self) -> None:
+                pass
+
+        long_prompt = " ".join(f"Shot {i} follows a fashion model under warm gallery light." for i in range(130))
+        self.assertGreater(len(long_prompt), 7000)
+
+        self.client._session = _RetrySuccessSession()  # type: ignore[assignment]
+        sub = await self.client.submit_video_generation(prompt=long_prompt, duration=5, ratio="9:16")
+        self.assertEqual(sub["remoteJobId"], "job_ok_400")
+        self.assertEqual(len(sent_payloads), 2)
+        second = sent_payloads[1]
+        self.assertEqual(second["duration"], 8)
+        second_content = second["content"]
+        assert isinstance(second_content, list)
+        self.assertLessEqual(len(second_content[0]["text"]), 3600)
+
+        class _Always400Session:
+            def post(self, _url: str, **_kw):
+                return _FakeResp(400, b'{"error":{"message":"The video request is invalid."}}')
+
+            async def close(self) -> None:
+                pass
+
+        self.client._session = _Always400Session()  # type: ignore[assignment]
+        with self.assertRaises(ProviderError) as ctx:
+            await self.client.submit_video_generation(prompt=long_prompt, duration=8, ratio="9:16")
+        msg = str(ctx.exception)
+        self.assertIn("model=darlack13/Veo-3.1-Lite-720p-8s", msg)
+        self.assertIn("ratio=9:16", msg)
+        self.assertIn("duration=8s", msg)
+        self.assertIn("prompt=", msg)
 
 
 if __name__ == "__main__":

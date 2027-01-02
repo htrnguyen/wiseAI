@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import json
 import re
-import shutil
 import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -13,7 +12,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import config, db, files, prompt_hub, starters, tts, video3d
+from . import config, db, files, prompt_hub, starters, video_media
 from .events import broker
 from .executor import GraphError, asset_json, executor
 from .provider import ProviderError, ProviderMode, provider_client, save_provider_config
@@ -22,7 +21,21 @@ router = APIRouter(prefix="/api")
 
 Aspect = Literal["auto", "1:1", "4:3", "3:4", "4:5", "3:2", "2:3", "16:9", "9:16"]
 Quality = Literal["fast", "standard", "best"]
-NODE_TYPES = {"image", "kol", "product", "generate", "removeBackground", "promptPlan", "video3d", "note"}
+NODE_TYPES = {
+    "image",
+    "kol",
+    "product",
+    "generate",
+    "removeBackground",
+    "promptPlan",
+    "video",
+    "extractFrame",
+    "stitchVideo",
+    "bannerOverlay",
+    "resizeCrop",
+    "socialCopy",
+    "note",
+}
 
 
 class GenerateSettings(BaseModel):
@@ -113,7 +126,7 @@ class PromptPatchBody(BaseModel):
 
 class PromptSourceCreateBody(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    kind: Literal["github_json", "huggingface", "custom_json", "civitai", "mcp"]
+    kind: Literal["github_json", "huggingface", "custom_json", "civitai", "prompthub_public", "mcp"]
     url: str = Field(min_length=1, max_length=2048)
     token: str = Field("", max_length=1024)
     tool: str = Field("", max_length=128)
@@ -180,7 +193,7 @@ class EndpointSettingsPatch(BaseModel):
     apiBase: str | None = Field(None, max_length=2048)
     apiKey: str | None = Field(None, max_length=4096)
     clearApiKey: bool = False
-    copyKeyFrom: Literal["llm", "image"] | None = None
+    copyKeyFrom: Literal["llm", "image", "video"] | None = None
     model: str | None = Field(None, max_length=256)
     editModel: str | None = Field(None, max_length=256)
     fallbackModel: str | None = Field(None, max_length=256)
@@ -197,10 +210,12 @@ class ProviderSettingsPatch(BaseModel):
     imageEditModel: str | None = Field(None, max_length=256)
     imageFallbackModel: str | None = Field(None, max_length=256)
     textModel: str | None = Field(None, max_length=256)
+    videoModel: str | None = Field(None, max_length=256)
     multiImageEdit: bool | None = None
     maxConcurrency: int | None = Field(None, ge=1, le=12)
     llm: EndpointSettingsPatch | None = None
     image: EndpointSettingsPatch | None = None
+    video: EndpointSettingsPatch | None = None
 
 
 class SettingsBody(BaseModel):
@@ -209,22 +224,22 @@ class SettingsBody(BaseModel):
 
 
 class ProviderModelsRequest(BaseModel):
-    kind: Literal["llm", "image"] | None = None
-    copyKeyFrom: Literal["llm", "image"] | None = None
+    kind: Literal["llm", "image", "video"] | None = None
+    copyKeyFrom: Literal["llm", "image", "video"] | None = None
     providerMode: ProviderMode | None = None
     apiBase: str | None = Field(None, max_length=2048)
     apiKey: str | None = Field(None, max_length=4096)
 
 
 class ProviderTestRequest(BaseModel):
-    kind: Literal["text", "image"] = "text"
+    kind: Literal["text", "image", "video"] = "text"
 
 
 class WorkflowBody(BaseModel):
     name: str | None = None
     graph: dict[str, Any] | None = None
     folder: str | None = None
-    starter: Literal["blank", "combine", "cutout", "social_set", "video_3d"] | None = None
+    starter: Literal["blank", "combine", "cutout", "social_set", "ecommerce_kit", "video_story", "video_reel"] | None = None
 
 
 class WorkflowPatch(BaseModel):
@@ -381,7 +396,7 @@ async def list_provider_models(body: ProviderModelsRequest | None = None) -> dic
 
 @router.post("/provider/test")
 async def test_provider(body: ProviderTestRequest | None = None) -> dict:
-    kind: Literal["text", "image"] = body.kind if body is not None else "text"
+    kind: Literal["text", "image", "video"] = body.kind if body is not None else "text"
     return await provider_client.test_connection(kind=kind)
 
 
@@ -752,6 +767,7 @@ async def list_prompt_templates(
     q: str = "",
     category: str = "",
     topic: str = "",
+    collection: str = "",
     mediaType: str = "",
     sourceId: str = "",
     favorite: bool = False,
@@ -762,6 +778,7 @@ async def list_prompt_templates(
         q=q,
         category=category,
         topic=topic,
+        collection=collection,
         media_type=mediaType,
         source_id=sourceId,
         favorite_only=favorite,
@@ -1044,14 +1061,36 @@ async def import_workflow(body: dict[str, Any]) -> dict:
     return insert_workflow(unique_name(str(body.get("name") or "Imported workflow"), copy=False), graph, folder)
 
 
+class WorkflowRunBody(BaseModel):
+    fromNodeId: str | None = None
+    reuseFromRunId: str | None = None
+
+
 @router.post("/workflows/{workflow_id}/run")
-async def run_workflow(workflow_id: str) -> dict:
+async def run_workflow(workflow_id: str, body: WorkflowRunBody | None = None) -> dict:
     row = get_workflow(workflow_id)
+    graph = json.loads(row["graph"])
+    folder = run_folder(row["folder"])
+    if body and body.fromNodeId and body.reuseFromRunId:
+        get_run(body.reuseFromRunId)
+        try:
+            run_id = executor.rerun_from_node(
+                graph,
+                kind="workflow",
+                name=row["name"],
+                folder=folder,
+                workflow_id=workflow_id,
+                from_node_id=body.fromNodeId,
+                source_run_id=body.reuseFromRunId,
+            )
+        except GraphError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"runId": run_id}
     return start_run(
-        json.loads(row["graph"]),
+        graph,
         kind="workflow",
         name=row["name"],
-        folder=run_folder(row["folder"]),
+        folder=folder,
         workflow_id=workflow_id,
     )
 
@@ -1107,241 +1146,659 @@ async def delete_run(run_id: str) -> Response:
     return Response(status_code=204)
 
 
-# ---------- 3D video studio ----------
-Video3DAspect = Literal["9:16", "3:4", "4:5", "1:1", "4:3", "16:9"]
-Video3DStyle = Literal["editorial", "photo_motion"]
-Video3DBgm = Literal["upbeat", "ambient", "custom", "none"]
-_video3d_tasks: dict[str, asyncio.Task[None]] = {}
+# ---------- Google Flow AI Video Studio ----------
+VideoGenRatio = Literal["16:9", "9:16", "1:1", "4:3", "3:4", "4:5"]
+VideoMode = Literal["text", "frames", "ingredients"]
+VideoCameraMotion = Literal[
+    "",
+    "static",
+    "dolly_in",
+    "dolly_out",
+    "pan_left",
+    "pan_right",
+    "tilt_up",
+    "orbit",
+    "tracking",
+    "handheld",
+]
+
+CAMERA_MOTION_CUES: dict[str, str] = {
+    "static": "locked-off static tripod shot, steady frame",
+    "dolly_in": "smooth slow dolly-in camera movement toward the subject",
+    "dolly_out": "smooth slow dolly-out pullback camera reveal",
+    "pan_left": "gentle horizontal camera pan to the left",
+    "pan_right": "gentle horizontal camera pan to the right",
+    "tilt_up": "smooth upward vertical camera tilt reveal",
+    "orbit": "fluid 360-style arc orbit camera moving around the subject",
+    "tracking": "smooth lateral tracking shot following the subject in motion",
+    "handheld": "subtle organic handheld camera movement with natural breathing shake",
+}
+
+DIRECTOR_PROMPT_SYSTEM = """You are a film director writing concise, production-ready prompts for AI video generation (Veo / Google Flow style).
+Preserve the user's language and core subject/action. If reference images are attached, anchor visual identity/props/setting accurately.
+Structure the output as ONE vivid, cohesive paragraph covering: subject & opening framing, environment & lighting, exact camera movement, timed action flow, and subtle ambient audio cues.
+Keep the final prompt concise and under 1800 characters so all AI video gateways accept it.
+Avoid buzzword spam, markdown fences, headings, quotes, or meta commentary. Output ONLY the final video prompt text."""
+
+_video_job_tasks: dict[str, asyncio.Task[None]] = {}
+_VIDEO_POLL_INTERVAL_SECONDS = 3.0
+_VIDEO_MAX_POLLS = 240
+_VIDEO_MAX_POLL_ERRORS = 5
 
 
-class SceneImageBody(BaseModel):
-    prompt: str | None = Field(default=None, max_length=2000)
-    assetId: str | None = Field(default=None, max_length=120)
-    size: Literal["1k", "2k"] = "1k"
-    quality: Quality = "standard"
-
-
-class BatchSceneImagesBody(BaseModel):
-    onlyMissing: bool = True
-    size: Literal["1k", "2k"] = "1k"
-    quality: Quality = "standard"
-
-
-class Video3DCreateBody(BaseModel):
+class VideoProjectCreateBody(BaseModel):
     name: str | None = Field(None, max_length=120)
-    idea: str = Field("", max_length=8000)
-    style: Video3DStyle = "editorial"
-    aspect: Video3DAspect = "9:16"
-    duration: float = Field(45.0, ge=4.0, le=120.0)
-    fps: int = Field(30, ge=12, le=60)
-    assets: list[str] = Field(default_factory=list)
-    voice: str = Field(tts.DEFAULT_VOICE, max_length=180)
-    voiceRate: str = Field("+0%", max_length=16)
-    bgm: Video3DBgm = "ambient"
-    hud: bool = False
-    captions: bool = False
+    ratio: VideoGenRatio = "16:9"
     folder: str | None = None
 
 
-class Video3DPatchBody(BaseModel):
+class VideoProjectPatchBody(BaseModel):
     name: str | None = Field(None, max_length=120)
-    idea: str | None = Field(None, max_length=8000)
-    style: Video3DStyle | None = None
-    aspect: Video3DAspect | None = None
-    duration: float | None = Field(None, ge=4.0, le=120.0)
-    fps: int | None = Field(None, ge=12, le=60)
-    assets: list[str] | None = None
-    script: list[dict[str, Any]] | None = None
-    audioAsset: str | None = None
-    voice: str | None = Field(None, max_length=180)
-    voiceRate: str | None = Field(None, max_length=16)
-    bgm: Video3DBgm | None = None
-    hud: bool | None = None
-    captions: bool | None = None
+    ratio: VideoGenRatio | None = None
+    timeline: list[str] | None = Field(None, max_length=60)
     folder: str | None = None
 
 
-class TtsPreviewBody(BaseModel):
-    voice: str = Field(..., min_length=1, max_length=180)
-    rate: str = Field("+0%", max_length=16)
-    text: str | None = Field(None, max_length=320)
+class VideoEnhanceBody(BaseModel):
+    prompt: str = Field(min_length=1, max_length=12000)
+    mode: VideoMode = "text"
+    cameraMotion: VideoCameraMotion = ""
+    ratio: VideoGenRatio = "16:9"
+    duration: int = Field(config.DEFAULT_VIDEO_DURATION, ge=2, le=30)
+    images: list[str] = Field(default_factory=list, max_length=3)
 
 
-def _require_video3d(project_id: str) -> dict[str, Any]:
-    row = db.get_video3d(project_id)
+class VideoGenerateBody(BaseModel):
+    prompt: str = Field(min_length=1, max_length=12000)
+    mode: VideoMode = "text"
+    cameraMotion: VideoCameraMotion = ""
+    duration: int = Field(config.DEFAULT_VIDEO_DURATION, ge=2, le=30)
+    ratio: VideoGenRatio = "16:9"
+    model: str | None = Field(None, max_length=256)
+    images: list[str] = Field(default_factory=list, max_length=3)
+    projectId: str | None = Field(None, max_length=64)
+    sourceJobId: str | None = Field(None, max_length=64)
+    folder: str | None = None
+
+
+class VideoJobPatchBody(BaseModel):
+    favorite: bool | None = None
+    projectId: str | None = Field(None, max_length=64)
+
+
+class VideoExtractFrameBody(BaseModel):
+    position: Literal["last", "first"] = "last"
+
+
+def _require_video_project(project_id: str) -> dict[str, Any]:
+    row = db.get_video_project(project_id)
     if not row:
-        raise HTTPException(404, "3D video project not found")
+        raise HTTPException(404, "Video project not found")
     return row
 
 
-def _video3d_scene_asset_map(scenes: list[dict[str, Any]]) -> dict[str, Path]:
-    scene_ids = list({str(sc.get("imageAssetId") or "").strip() for sc in scenes if sc.get("imageAssetId")})
-    if not scene_ids:
-        return {}
-    found = db.assets_by_ids(scene_ids)
-    return {aid: Path(found[aid]["path"]) for aid in scene_ids if aid in found and Path(found[aid]["path"]).is_file()}
+def _require_video_job(job_id: str) -> dict[str, Any]:
+    row = db.get_video_job(job_id)
+    if not row:
+        raise HTTPException(404, "Video job not found")
+    return row
 
 
-def _video3d_json(row: dict[str, Any]) -> dict[str, Any]:
-    asset_ids = [aid for aid in row.get("assets") or [] if isinstance(aid, str)]
-    raw_scenes = list(row.get("script") or [])
-    scene_asset_ids = [str(sc.get("imageAssetId") or "").strip() for sc in raw_scenes if sc.get("imageAssetId")]
-    found = db.assets_by_ids(list(dict.fromkeys([*asset_ids, *scene_asset_ids])))
-    asset_list = [asset_json(found[aid]) for aid in asset_ids if aid in found and Path(found[aid]["path"]).is_file()]
-    enriched_scenes: list[dict[str, Any]] = []
-    for sc in raw_scenes:
-        if not isinstance(sc, dict):
-            continue
-        aid = str(sc.get("imageAssetId") or "").strip()
-        if aid and aid in found and Path(found[aid]["path"]).is_file():
-            asset_path = found[aid]["path"]
-            enriched_scenes.append({**sc, "imageUrl": files.file_url(asset_path), "imageThumbUrl": files.thumb_url(asset_path)})
-        else:
-            enriched_scenes.append(dict(sc))
-    video_path = row.get("video_path")
-    thumb_path = row.get("thumb_path")
-    sheet_path = row.get("sheet_path")
-    ws_index = video3d.workspace_dir(row["id"]) / "case" / "index.html"
+def _video_project_json(row: dict[str, Any]) -> dict[str, Any]:
+    clips = db.list_video_jobs(limit=200, project_id=row["id"])
+    cover_url: str | None = None
+    for clip in clips:
+        tp = clip.get("thumb_path")
+        if tp and Path(tp).is_file():
+            cover_url = files.file_url(tp)
+            break
+    export_path = row.get("export_path")
     return {
         "id": row["id"],
         "name": row["name"],
-        "idea": row["idea"],
-        "style": video3d.normalize_style(row.get("style")),
-        "aspect": row["aspect"],
-        "duration": row["duration"],
-        "fps": row["fps"],
-        "assets": asset_list,
-        "script": enriched_scenes,
-        "audioAsset": row.get("audio_asset"),
-        "voice": tts.normalize_voice(row.get("voice")),
-        "voiceRate": row.get("voice_rate") or "+6%",
-        "bgm": row.get("bgm") or "upbeat",
-        "hud": bool(row.get("hud", True)),
-        "captions": bool(row.get("captions")),
-        "status": row["status"],
-        "progress": float(row.get("progress") or 0.0),
-        "error": row.get("error"),
-        "videoUrl": files.file_url(video_path) if video_path and Path(video_path).is_file() else None,
-        "thumbUrl": files.file_url(thumb_path) if thumb_path and Path(thumb_path).is_file() else None,
-        "sheetUrl": files.file_url(sheet_path) if sheet_path and Path(sheet_path).is_file() else None,
-        "sceneUrl": f"/api/video3d/{row['id']}/scene/case/index.html" if ws_index.is_file() else None,
+        "ratio": row.get("ratio") or "16:9",
         "folder": row.get("folder"),
-        "groupId": row.get("group_id"),
+        "timeline": list(row.get("timeline") or []),
+        "clipCount": len(clips),
+        "coverUrl": cover_url,
+        "exportUrl": files.file_url(export_path) if export_path and Path(export_path).is_file() else None,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
     }
 
 
-def _video3d_asset_paths(row: dict[str, Any]) -> list[Path]:
+def _video_job_json(row: dict[str, Any]) -> dict[str, Any]:
     asset_ids = [aid for aid in row.get("assets") or [] if isinstance(aid, str)]
-    found = db.assets_by_ids(asset_ids)
-    return [Path(found[aid]["path"]) for aid in asset_ids if aid in found and Path(found[aid]["path"]).is_file()]
-
-
-@router.get("/video3d/presets")
-async def video3d_presets() -> dict[str, Any]:
+    found = db.assets_by_ids(asset_ids) if asset_ids else {}
+    asset_list = [asset_json(found[aid]) for aid in asset_ids if aid in found and Path(found[aid]["path"]).is_file()]
+    video_path = row.get("video_path")
+    thumb_path = row.get("thumb_path")
     return {
-        "presets": video3d.list_presets(),
-        "voices": tts.list_voice_options(),
-        "bgmOptions": tts.BGM_OPTIONS,
-        "ttsAvailable": tts.is_tts_available(),
-        "playwrightAvailable": video3d.is_playwright_available(),
-        "ffmpegAvailable": video3d.is_ffmpeg_available(),
+        "id": row["id"],
+        "projectId": row.get("project_id"),
+        "mode": row.get("mode") or "text",
+        "cameraMotion": row.get("camera_motion") or "",
+        "favorite": bool(row.get("favorite")),
+        "sourceJobId": row.get("source_job_id"),
+        "remoteJobId": row.get("remote_job_id"),
+        "model": row.get("model") or "",
+        "prompt": row.get("prompt") or "",
+        "ratio": row.get("ratio") or "16:9",
+        "duration": int(row.get("duration") or 8),
+        "assets": asset_list,
+        "status": row.get("status") or "queued",
+        "remoteStatus": row.get("remote_status") or row.get("status") or "queued",
+        "progress": float(row.get("progress") or 0.0),
+        "videoUrl": files.file_url(video_path) if video_path and Path(video_path).is_file() else None,
+        "remoteVideoUrl": row.get("remote_video_url"),
+        "thumbUrl": files.file_url(thumb_path) if thumb_path and Path(thumb_path).is_file() else None,
+        "folder": row.get("folder"),
+        "error": row.get("error"),
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+        "finishedAt": row.get("finished_at"),
     }
 
 
-@router.post("/video3d/tts-preview")
-async def video3d_tts_preview(body: TtsPreviewBody) -> Response:
-    if body.voice == "none" or not tts.is_valid_voice(body.voice):
-        raise HTTPException(400, "Chọn một giọng đọc hợp lệ để nghe thử.")
-    try:
-        audio = await tts.synthesize_preview(body.voice, body.rate, body.text)
-    except RuntimeError as err:
-        raise HTTPException(400, str(err)) from err
-    return Response(content=audio, media_type="audio/mpeg")
+def _apply_camera_cue(prompt: str, camera_motion: str) -> str:
+    cue = CAMERA_MOTION_CUES.get(camera_motion, "")
+    base = prompt.strip()
+    if not cue:
+        return base
+    if cue.lower() in base.lower():
+        return base
+    return f"{base}. Camera: {cue}."
 
 
-@router.get("/video3d")
-async def video3d_list() -> list[dict[str, Any]]:
-    return [_video3d_json(r) for r in db.list_video3d()]
+def _remove_job_from_timelines(job_id: str) -> None:
+    for proj in db.list_video_projects():
+        tl = list(proj.get("timeline") or [])
+        if job_id in tl:
+            db.update_video_project(proj["id"], timeline=[x for x in tl if x != job_id])
 
 
-@router.post("/video3d", status_code=201)
-async def video3d_create(body: Video3DCreateBody) -> dict[str, Any]:
-    folder = run_folder(body.folder) if body.folder else default_folder()
-    row = db.insert_video3d(
-        name=body.name or "Untitled Video",
-        idea=body.idea,
-        style=video3d.normalize_style(body.style),
-        aspect=body.aspect,
-        duration=body.duration,
-        fps=body.fps,
-        assets=body.assets[:8],
-        voice=tts.normalize_voice(body.voice),
-        voice_rate=body.voiceRate,
-        bgm=body.bgm,
-        hud=body.hud,
-        captions=body.captions,
-        folder=folder,
+async def _finalize_video_job_download(job_id: str, remote_video_url: str) -> dict[str, Any]:
+    row = _require_video_job(job_id)
+    config.VIDEO_JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    staged_mp4 = config.VIDEO_JOBS_DIR / f"{job_id}.mp4"
+    await provider_client.download_video_to_path(
+        remote_video_url,
+        staged_mp4,
+        api_base_override=row.get("provider_base") or None,
     )
-    return _video3d_json(row)
+    folder = Path(row.get("folder") or default_folder())
+    stem = re.sub(r"[\W_]+", "-", str(row.get("prompt") or "video").lower()).strip("-")[:36] or "video"
+    filename = f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}.mp4"
+    target = await asyncio.to_thread(files.save_video, staged_mp4, folder, filename)
+    staged_mp4.unlink(missing_ok=True)
+
+    thumb_candidate = config.VIDEO_JOBS_DIR / f"{job_id}.jpg"
+    has_thumb = await asyncio.to_thread(video_media.extract_thumbnail, target, thumb_candidate)
+    thumb_path = str(thumb_candidate) if has_thumb else None
+
+    ratio = str(row.get("ratio") or "16:9")
+    w, h = video_media.video_dimensions(ratio)
+    db.insert_asset(
+        str(target),
+        "video",
+        w,
+        h,
+        False,
+        {
+            "kind": "video_api",
+            "jobId": job_id,
+            "projectId": row.get("project_id"),
+            "name": target.name,
+            "model": row.get("model") or "",
+            "prompt": row.get("prompt") or "",
+            "ratio": ratio,
+            "duration": int(row.get("duration") or 8),
+            "createdAt": time.time(),
+        },
+    )
+    updated = _require_updated(
+        db.update_video_job(
+            job_id,
+            status="done",
+            remote_status="succeeded",
+            progress=1.0,
+            remote_video_url=remote_video_url,
+            video_path=str(target),
+            thumb_path=thumb_path,
+            error=None,
+            finished_at=time.time(),
+        ),
+        "Video job",
+    )
+    db.upsert_folder(str(folder), folder.name, touch=True)
+    broker.publish("folder", {"path": str(folder)})
+    payload = _video_job_json(updated)
+    broker.publish("video_job", payload)
+    return payload
 
 
-@router.get("/video3d/{project_id}")
-async def video3d_get(project_id: str) -> dict[str, Any]:
-    return _video3d_json(_require_video3d(project_id))
+async def _poll_video_job_once(job_id: str) -> dict[str, Any]:
+    row = _require_video_job(job_id)
+    if row["status"] in ("done", "failed", "canceled"):
+        return _video_job_json(row)
+    remote_id = str(row.get("remote_job_id") or "").strip()
+    if not remote_id:
+        return _video_job_json(row)
+
+    res = await provider_client.query_video_generation(
+        remote_id,
+        api_base_override=row.get("provider_base") or None,
+    )
+    r_status = str(res.get("status") or "running")
+    r_remote_status = str(res.get("remoteStatus") or r_status)
+    r_progress = float(res.get("progress") or 0.0)
+    r_video_url = res.get("videoUrl")
+    r_error = res.get("error")
+
+    if r_status == "succeeded":
+        if r_video_url:
+            return await _finalize_video_job_download(job_id, str(r_video_url))
+        updated = _require_updated(
+            db.update_video_job(
+                job_id,
+                status="failed",
+                remote_status=r_remote_status,
+                error="Provider reported success without returning a video URL.",
+                finished_at=time.time(),
+            ),
+            "Video job",
+        )
+        payload = _video_job_json(updated)
+        broker.publish("video_job", payload)
+        return payload
+
+    if r_status == "failed":
+        updated = _require_updated(
+            db.update_video_job(
+                job_id,
+                status="failed",
+                remote_status=r_remote_status,
+                error=r_error or "Video generation failed on provider.",
+                finished_at=time.time(),
+            ),
+            "Video job",
+        )
+        payload = _video_job_json(updated)
+        broker.publish("video_job", payload)
+        return payload
+
+    if r_status == "canceled":
+        updated = _require_updated(
+            db.update_video_job(
+                job_id,
+                status="canceled",
+                remote_status=r_remote_status,
+                finished_at=time.time(),
+            ),
+            "Video job",
+        )
+        payload = _video_job_json(updated)
+        broker.publish("video_job", payload)
+        return payload
+
+    mapped_status = "running" if r_status == "running" else "queued"
+    updated = _require_updated(
+        db.update_video_job(
+            job_id,
+            status=mapped_status,
+            remote_status=r_remote_status,
+            progress=max(float(row.get("progress") or 0.0), r_progress),
+            error=None,
+        ),
+        "Video job",
+    )
+    payload = _video_job_json(updated)
+    broker.publish("video_job", payload)
+    return payload
 
 
-@router.patch("/video3d/{project_id}")
-async def video3d_patch(project_id: str, body: Video3DPatchBody) -> dict[str, Any]:
-    _require_video3d(project_id)
+async def _poll_video_job(job_id: str) -> None:
+    consecutive_errors = 0
+    try:
+        for _ in range(_VIDEO_MAX_POLLS):
+            await asyncio.sleep(_VIDEO_POLL_INTERVAL_SECONDS)
+            row = db.get_video_job(job_id)
+            if not row or row["status"] in ("done", "failed", "canceled"):
+                return
+            try:
+                payload = await _poll_video_job_once(job_id)
+                consecutive_errors = 0
+                if payload["status"] in ("done", "failed", "canceled"):
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:
+                consecutive_errors += 1
+                if consecutive_errors >= _VIDEO_MAX_POLL_ERRORS:
+                    updated = db.update_video_job(
+                        job_id,
+                        status="failed",
+                        error=str(err)[:300],
+                        finished_at=time.time(),
+                    )
+                    if updated:
+                        broker.publish("video_job", _video_job_json(updated))
+                    return
+        updated = db.update_video_job(
+            job_id,
+            status="failed",
+            error="Timed out waiting for video generation to complete.",
+            finished_at=time.time(),
+        )
+        if updated:
+            broker.publish("video_job", _video_job_json(updated))
+    except asyncio.CancelledError:
+        pass
+    finally:
+        _video_job_tasks.pop(job_id, None)
+
+
+# --- Video Projects & Scenebuilder ---
+@router.get("/videos/projects")
+async def list_video_projects() -> list[dict[str, Any]]:
+    return [_video_project_json(r) for r in db.list_video_projects()]
+
+
+@router.post("/videos/projects", status_code=201)
+async def create_video_project(body: VideoProjectCreateBody) -> dict[str, Any]:
+    folder = run_folder(body.folder) if body.folder else default_folder()
+    row = db.insert_video_project(name=body.name or "Untitled Video", ratio=body.ratio, folder=folder)
+    return _video_project_json(row)
+
+
+@router.get("/videos/projects/{project_id}")
+async def get_video_project(project_id: str) -> dict[str, Any]:
+    return _video_project_json(_require_video_project(project_id))
+
+
+@router.patch("/videos/projects/{project_id}")
+async def patch_video_project(project_id: str, body: VideoProjectPatchBody) -> dict[str, Any]:
+    _require_video_project(project_id)
     fields: dict[str, Any] = {}
     if body.name is not None:
-        fields["name"] = body.name.strip()[:120] or "Untitled 3D Video"
-    if body.idea is not None:
-        fields["idea"] = body.idea
-    if body.style is not None:
-        fields["style"] = video3d.normalize_style(body.style)
-    if body.aspect is not None:
-        fields["aspect"] = body.aspect
-    if body.duration is not None:
-        fields["duration"] = float(body.duration)
-    if body.fps is not None:
-        fields["fps"] = int(body.fps)
-    if body.assets is not None:
-        fields["assets"] = body.assets[:8]
-    if body.script is not None:
-        fields["script"] = body.script
-    if body.audioAsset is not None:
-        fields["audio_asset"] = body.audioAsset
-    if body.voice is not None and tts.is_valid_voice(body.voice):
-        fields["voice"] = body.voice
-    elif body.voice is not None:
-        fields["voice"] = tts.normalize_voice(body.voice)
-    if body.voiceRate is not None:
-        fields["voice_rate"] = body.voiceRate
-    if body.bgm is not None:
-        fields["bgm"] = body.bgm
-    if body.hud is not None:
-        fields["hud"] = body.hud
-    if body.captions is not None:
-        fields["captions"] = body.captions
+        fields["name"] = body.name.strip()[:120] or "Untitled Video"
+    if body.ratio is not None:
+        fields["ratio"] = body.ratio
+    if body.timeline is not None:
+        fields["timeline"] = body.timeline
     if body.folder is not None:
         fields["folder"] = run_folder(body.folder) if body.folder else default_folder()
-    updated = _require_updated(db.update_video3d(project_id, **fields), "Video project")
-    return _video3d_json(updated)
+    updated = _require_updated(db.update_video_project(project_id, **fields), "Video project")
+    return _video_project_json(updated)
 
 
-@router.delete("/video3d/{project_id}", status_code=204)
-async def video3d_delete(project_id: str, delete_video: bool = False) -> Response:
-    row = _require_video3d(project_id)
-    task = _video3d_tasks.pop(project_id, None)
+@router.delete("/videos/projects/{project_id}", status_code=204)
+async def delete_video_project(project_id: str, delete_videos: bool = False) -> Response:
+    proj = _require_video_project(project_id)
+    clips = db.list_video_jobs(limit=200, project_id=project_id)
+    for clip in clips:
+        if delete_videos:
+            task = _video_job_tasks.pop(clip["id"], None)
+            if task and not task.done():
+                task.cancel()
+            db.delete_video_job(clip["id"])
+            thumb = config.VIDEO_JOBS_DIR / f"{clip['id']}.jpg"
+            if thumb.is_file():
+                await asyncio.to_thread(thumb.unlink, True)
+            if clip.get("video_path"):
+                try:
+                    vp = files.safe_path(str(clip["video_path"]))
+                    if vp.is_file() and vp.suffix.lower() in config.VIDEO_EXTENSIONS:
+                        await asyncio.to_thread(vp.unlink, True)
+                except HTTPException:
+                    pass
+        else:
+            db.update_video_job(clip["id"], project_id=None)
+    if delete_videos and proj.get("export_path"):
+        try:
+            ep = files.safe_path(str(proj["export_path"]))
+            if ep.is_file() and ep.suffix.lower() in config.VIDEO_EXTENSIONS:
+                await asyncio.to_thread(ep.unlink, True)
+        except HTTPException:
+            pass
+    db.delete_video_project(project_id)
+    return Response(status_code=204)
+
+
+@router.post("/videos/projects/{project_id}/export")
+async def export_video_project(project_id: str) -> dict[str, Any]:
+    proj = _require_video_project(project_id)
+    timeline = list(proj.get("timeline") or [])
+    if not timeline:
+        raise HTTPException(400, "Add at least one clip to Scenebuilder before exporting.")
+    if not video_media.is_ffmpeg_available():
+        raise HTTPException(400, "Sequence export requires FFmpeg and ffprobe in the container.")
+
+    clip_paths: list[Path] = []
+    for cid in timeline:
+        job = db.get_video_job(cid)
+        vp = job.get("video_path") if job else None
+        if vp and Path(vp).is_file():
+            clip_paths.append(Path(vp))
+    if not clip_paths:
+        raise HTTPException(400, "None of the timeline clips have a local MP4 file yet.")
+
+    config.VIDEO_JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    staged_out = config.VIDEO_JOBS_DIR / f"export-{project_id}.mp4"
+    ratio = str(proj.get("ratio") or "16:9")
+    try:
+        await asyncio.to_thread(video_media.stitch_clips, clip_paths, staged_out, ratio=ratio, fps=30)
+    except (RuntimeError, ValueError) as err:
+        raise HTTPException(400, str(err)) from err
+
+    folder = Path(proj.get("folder") or default_folder())
+    stem = re.sub(r"[\W_]+", "-", str(proj.get("name") or "sequence").lower()).strip("-")[:40] or "sequence"
+    filename = f"{stem}-sequence-{time.strftime('%Y%m%d-%H%M%S')}.mp4"
+    target = await asyncio.to_thread(files.save_video, staged_out, folder, filename)
+    staged_out.unlink(missing_ok=True)
+
+    w, h = video_media.video_dimensions(ratio)
+    db.insert_asset(
+        str(target),
+        "video",
+        w,
+        h,
+        False,
+        {
+            "kind": "video_sequence",
+            "projectId": project_id,
+            "name": target.name,
+            "clipCount": len(clip_paths),
+            "ratio": ratio,
+            "createdAt": time.time(),
+        },
+    )
+    updated = _require_updated(db.update_video_project(project_id, export_path=str(target)), "Video project")
+    db.upsert_folder(str(folder), folder.name, touch=True)
+    broker.publish("folder", {"path": str(folder)})
+    return _video_project_json(updated)
+
+
+# --- Director Prompt Enhancer ---
+@router.post("/videos/enhance-prompt")
+async def enhance_video_prompt(body: VideoEnhanceBody) -> dict[str, str]:
+    raw = body.prompt.strip()
+    if not raw:
+        raise HTTPException(400, "Prompt cannot be empty")
+    image_paths = [Path(require_asset(aid)["path"]) for aid in body.images[:3] if aid.strip()]
+    cue = CAMERA_MOTION_CUES.get(body.cameraMotion, "")
+    context_lines = [
+        f"Mode: {body.mode} to video | Ratio: {body.ratio} | Duration: {body.duration}s",
+    ]
+    if cue:
+        context_lines.append(f"Requested camera movement: {cue}")
+    context_lines.append(f"User idea:\n{raw}")
+    enhanced = await provider_client.enhance("\n".join(context_lines), image_paths, DIRECTOR_PROMPT_SYSTEM)
+    return {"prompt": enhanced.strip() or raw}
+
+
+# --- Video Clips / Generation Jobs ---
+@router.get("/videos")
+async def list_video_jobs(project_id: str | None = None, limit: int = 80) -> list[dict[str, Any]]:
+    return [_video_job_json(r) for r in db.list_video_jobs(limit=limit, project_id=project_id)]
+
+
+@router.post("/videos/generate", status_code=201)
+async def generate_video_job(body: VideoGenerateBody) -> dict[str, Any]:
+    raw_prompt = body.prompt.strip()
+    if not raw_prompt:
+        raise HTTPException(400, "Prompt cannot be empty")
+    if body.projectId:
+        _require_video_project(body.projectId)
+
+    image_ids = [aid for aid in body.images[:3] if isinstance(aid, str) and aid.strip()] if body.mode != "text" else []
+    image_paths: list[Path] = []
+    for aid in image_ids:
+        asset = require_asset(aid)
+        image_paths.append(Path(asset["path"]))
+    folder = run_folder(body.folder) if body.folder else default_folder()
+    final_prompt = _apply_camera_cue(raw_prompt, body.cameraMotion)
+
+    submitted = await provider_client.submit_video_generation(
+        prompt=final_prompt,
+        duration=body.duration,
+        ratio=body.ratio,
+        model=body.model,
+        image_paths=image_paths,
+    )
+    init_status = str(submitted.get("status") or "queued")
+    if init_status == "succeeded" and submitted.get("videoUrl"):
+        local_status = "running"
+    elif init_status == "running":
+        local_status = "running"
+    elif init_status == "failed":
+        local_status = "failed"
+    elif init_status == "canceled":
+        local_status = "canceled"
+    else:
+        local_status = "queued"
+
+    row = db.insert_video_job(
+        project_id=body.projectId,
+        mode=body.mode,
+        camera_motion=body.cameraMotion,
+        source_job_id=body.sourceJobId,
+        remote_job_id=submitted.get("remoteJobId"),
+        provider_base=str(submitted.get("providerBase") or ""),
+        model=str(submitted.get("model") or ""),
+        prompt=raw_prompt,
+        ratio=body.ratio,
+        duration=body.duration,
+        assets=image_ids,
+        status=local_status,
+        remote_status=str(submitted.get("remoteStatus") or init_status),
+        progress=float(submitted.get("progress") or 0.0),
+        remote_video_url=submitted.get("videoUrl"),
+        folder=folder,
+        error=submitted.get("error"),
+    )
+    job_id = row["id"]
+    if init_status == "succeeded" and submitted.get("videoUrl"):
+        return await _finalize_video_job_download(job_id, str(submitted["videoUrl"]))
+
+    payload = _video_job_json(row)
+    broker.publish("video_job", payload)
+    if local_status in ("queued", "running") and row.get("remote_job_id"):
+        _video_job_tasks[job_id] = asyncio.create_task(_poll_video_job(job_id))
+    return payload
+
+
+@router.get("/videos/{job_id}")
+async def get_video_job(job_id: str, refresh: bool = False) -> dict[str, Any]:
+    row = _require_video_job(job_id)
+    if refresh and row["status"] in ("queued", "running") and row.get("remote_job_id"):
+        return await _poll_video_job_once(job_id)
+    return _video_job_json(row)
+
+
+@router.patch("/videos/{job_id}")
+async def patch_video_job(job_id: str, body: VideoJobPatchBody) -> dict[str, Any]:
+    _require_video_job(job_id)
+    fields: dict[str, Any] = {}
+    if body.favorite is not None:
+        fields["favorite"] = body.favorite
+    if body.projectId is not None:
+        if body.projectId:
+            _require_video_project(body.projectId)
+            fields["project_id"] = body.projectId
+        else:
+            fields["project_id"] = None
+    updated = _require_updated(db.update_video_job(job_id, **fields), "Video job")
+    payload = _video_job_json(updated)
+    broker.publish("video_job", payload)
+    return payload
+
+
+@router.post("/videos/{job_id}/extract-frame")
+async def extract_video_frame(job_id: str, body: VideoExtractFrameBody | None = None) -> dict[str, Any]:
+    row = _require_video_job(job_id)
+    video_path_raw = row.get("video_path")
+    if not video_path_raw or not Path(video_path_raw).is_file():
+        raise HTTPException(400, "Clip does not have a local MP4 file yet.")
+    if not video_media.is_ffmpeg_available():
+        raise HTTPException(400, "Frame extraction requires FFmpeg in the container.")
+
+    position: Literal["last", "first"] = body.position if body else "last"
+    config.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    target = config.UPLOADS_DIR / f"{db.new_id()}.png"
+    ok = await asyncio.to_thread(video_media.extract_frame, Path(video_path_raw), target, position=position)
+    if not ok:
+        target.unlink(missing_ok=True)
+        raise HTTPException(400, "Could not extract frame from video clip.")
+    width, height, alpha = await asyncio.to_thread(files.open_image, target)
+    name = f"{position}-frame-{job_id[:6]}.png"
+    asset = db.insert_asset(
+        str(target),
+        "upload",
+        width,
+        height,
+        alpha,
+        {"name": name, "sourceJobId": job_id, "framePosition": position},
+    )
+    return asset_json(asset)
+
+
+@router.post("/videos/{job_id}/poll")
+async def poll_video_job(job_id: str) -> dict[str, Any]:
+    _require_video_job(job_id)
+    return await _poll_video_job_once(job_id)
+
+
+@router.post("/videos/{job_id}/cancel")
+async def cancel_video_job(job_id: str) -> dict[str, Any]:
+    row = _require_video_job(job_id)
+    task = _video_job_tasks.pop(job_id, None)
     if task and not task.done():
         task.cancel()
-    db.delete_video3d(project_id)
-    ws = video3d.workspace_dir(project_id).resolve()
-    if ws.is_dir() and ws.is_relative_to(config.VIDEO3D_DIR.resolve()):
-        await asyncio.to_thread(shutil.rmtree, ws, True)
+    if row["status"] in ("queued", "running"):
+        remote_id = str(row.get("remote_job_id") or "").strip()
+        if remote_id:
+            await provider_client.cancel_video_generation(remote_id, api_base_override=row.get("provider_base") or None)
+        row = _require_updated(
+            db.update_video_job(job_id, status="canceled", remote_status="canceled", finished_at=time.time()),
+            "Video job",
+        )
+    payload = _video_job_json(row)
+    broker.publish("video_job", payload)
+    return payload
+
+
+@router.delete("/videos/{job_id}", status_code=204)
+async def delete_video_job(job_id: str, delete_video: bool = False) -> Response:
+    row = _require_video_job(job_id)
+    task = _video_job_tasks.pop(job_id, None)
+    if task and not task.done():
+        task.cancel()
+    _remove_job_from_timelines(job_id)
+    db.delete_video_job(job_id)
+    thumb = config.VIDEO_JOBS_DIR / f"{job_id}.jpg"
+    if thumb.is_file():
+        await asyncio.to_thread(thumb.unlink, True)
     if delete_video and row.get("video_path"):
         try:
             vp = files.safe_path(str(row["video_path"]))
@@ -1350,396 +1807,6 @@ async def video3d_delete(project_id: str, delete_video: bool = False) -> Respons
         except HTTPException:
             pass
     return Response(status_code=204)
-
-
-@router.post("/video3d/{project_id}/script")
-async def video3d_generate_script(project_id: str) -> dict[str, Any]:
-    row = _require_video3d(project_id)
-    idea = str(row.get("idea") or "").strip()
-    if not idea:
-        raise HTTPException(400, "Write a video idea before generating a script")
-    db.update_video3d(project_id, status="scripting", progress=0.1, error=None)
-    broker.publish("video3d", _video3d_json(_require_video3d(project_id)))
-    try:
-        scenes = await video3d.generate_script(
-            idea=idea,
-            style=row["style"],
-            aspect=row["aspect"],
-            duration=float(row["duration"]),
-            image_paths=_video3d_asset_paths(row),
-        )
-    except (ProviderError, ValueError) as err:
-        db.update_video3d(project_id, status="failed", error=str(err))
-        broker.publish("video3d", _video3d_json(_require_video3d(project_id)))
-        raise HTTPException(400, str(err)) from err
-    updated = _require_updated(db.update_video3d(project_id, script=scenes, status="scripted", progress=0.25, error=None), "Video project")
-    payload = _video3d_json(updated)
-    broker.publish("video3d", payload)
-    return payload
-
-
-@router.post("/video3d/{project_id}/audio")
-async def video3d_upload_audio(project_id: str, file: Annotated[UploadFile, File()]) -> dict[str, Any]:
-    _require_video3d(project_id)
-    suffix = Path(file.filename or "bgm.mp3").suffix.lower()
-    if suffix not in tts.ALLOWED_AUDIO_EXTENSIONS:
-        raise HTTPException(400, "Upload an MP3, WAV, M4A, AAC, or OGG audio file")
-    ws = video3d.workspace_dir(project_id)
-    ws.mkdir(parents=True, exist_ok=True)
-    dest = ws / f"bgm_custom{suffix}"
-    max_audio_bytes = 25 * 1024 * 1024
-    buf = bytearray()
-    while chunk := await file.read(1024 * 1024):
-        buf.extend(chunk)
-        if len(buf) > max_audio_bytes:
-            raise HTTPException(400, "Audio file must be under 25 MB")
-    dest.write_bytes(buf)
-    updated = _require_updated(db.update_video3d(project_id, audio_asset=str(dest), bgm="custom"), "Video project")
-    return _video3d_json(updated)
-
-
-async def _generate_single_scene_image(
-    row: dict[str, Any],
-    scenes: list[dict[str, Any]],
-    pos: int,
-    *,
-    prompt_override: str | None = None,
-    size: Literal["1k", "2k"] = "1k",
-    quality: Quality = "standard",
-) -> list[dict[str, Any]]:
-    scene = dict(scenes[pos])
-    prompt_text = (
-        str(prompt_override).strip()
-        if prompt_override and prompt_override.strip()
-        else str(scene.get("imagePrompt") or scene.get("visual") or row.get("idea") or "").strip()
-    )
-    if not prompt_text:
-        raise HTTPException(400, "Nhập prompt ảnh phân cảnh trước khi tạo ảnh")
-    ref_paths = _video3d_asset_paths(row)
-    ref_labels = [f"PRODUCT {i + 1}" for i in range(len(ref_paths))]
-    try:
-        generated = await provider_client.generate(
-            prompt=prompt_text,
-            image_paths=ref_paths,
-            image_labels=ref_labels,
-            aspect=str(row.get("aspect") or "9:16"),
-            size=size,
-            quality=quality,
-            count=1,
-            transparent=False,
-        )
-    except ProviderError as err:
-        raise HTTPException(400, str(err)) from err
-    if not generated:
-        raise HTTPException(400, "Provider không trả về ảnh")
-    folder = Path(row.get("folder") or default_folder())
-    stem = re.sub(r"[\W_]+", "-", f"{row.get('name') or 'video'}-s{scene.get('index', pos + 1)}".lower()).strip("-")[:48] or "scene"
-    filename = f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}.png"
-    meta = {
-        "kind": "generate",
-        "prompt": prompt_text,
-        "aspect": row.get("aspect") or "9:16",
-        "size": size,
-        "quality": quality,
-        "projectId": row["id"],
-        "sceneIndex": scene.get("index", pos + 1),
-        "createdAt": time.time(),
-    }
-    target, width, height, alpha = await asyncio.to_thread(files.save_result, generated[0], folder, filename, meta, False)
-    asset = db.insert_asset(str(target), "generated", width, height, alpha, {**meta, "width": width, "height": height})
-    db.upsert_folder(str(folder), folder.name, touch=True)
-    broker.publish("folder", {"path": str(folder)})
-    scene["imageAssetId"] = asset["id"]
-    if prompt_override and prompt_override.strip():
-        scene["imagePrompt"] = prompt_override.strip()
-    next_scenes = list(scenes)
-    next_scenes[pos] = scene
-    return next_scenes
-
-
-@router.post("/video3d/{project_id}/scenes/{scene_index}/image")
-async def video3d_scene_image(project_id: str, scene_index: int, body: SceneImageBody | None = None) -> dict[str, Any]:
-    row = _require_video3d(project_id)
-    scenes = [dict(sc) for sc in (row.get("script") or []) if isinstance(sc, dict)]
-    if not scenes:
-        raise HTTPException(400, "Dự án chưa có phân cảnh nào")
-    pos = next((i for i, sc in enumerate(scenes) if int(sc.get("index") or (i + 1)) == scene_index), None)
-    if pos is None:
-        raise HTTPException(404, f"Không tìm thấy phân cảnh số {scene_index}")
-    req = body or SceneImageBody()
-    if req.assetId is not None:
-        asset = require_asset(req.assetId)
-        scenes[pos]["imageAssetId"] = asset["id"]
-        if req.prompt is not None and req.prompt.strip():
-            scenes[pos]["imagePrompt"] = req.prompt.strip()
-        updated = _require_updated(db.update_video3d(project_id, script=scenes), "Video project")
-        payload = _video3d_json(updated)
-        broker.publish("video3d", payload)
-        return payload
-
-    next_scenes = await _generate_single_scene_image(
-        row,
-        scenes,
-        pos,
-        prompt_override=req.prompt,
-        size=req.size,
-        quality=req.quality,
-    )
-    updated = _require_updated(db.update_video3d(project_id, script=next_scenes), "Video project")
-    payload = _video3d_json(updated)
-    broker.publish("video3d", payload)
-    return payload
-
-
-@router.post("/video3d/{project_id}/scene-images")
-async def video3d_scene_images_batch(project_id: str, body: BatchSceneImagesBody | None = None) -> dict[str, Any]:
-    row = _require_video3d(project_id)
-    scenes = [dict(sc) for sc in (row.get("script") or []) if isinstance(sc, dict)]
-    if not scenes:
-        raise HTTPException(400, "Dự án chưa có phân cảnh nào")
-    req = body or BatchSceneImagesBody()
-    existing_map = _video3d_scene_asset_map(scenes)
-    current_scenes = scenes
-    for pos, sc in enumerate(scenes):
-        aid = str(sc.get("imageAssetId") or "").strip()
-        if req.onlyMissing and aid and aid in existing_map:
-            continue
-        current_scenes = await _generate_single_scene_image(
-            row,
-            current_scenes,
-            pos,
-            size=req.size,
-            quality=req.quality,
-        )
-        updated_step = _require_updated(db.update_video3d(project_id, script=current_scenes), "Video project")
-        broker.publish("video3d", _video3d_json(updated_step))
-    return _video3d_json(_require_video3d(project_id))
-
-
-@router.post("/video3d/{project_id}/generate")
-async def video3d_generate_scene(project_id: str) -> dict[str, Any]:
-    row = _require_video3d(project_id)
-    idea = str(row.get("idea") or "").strip() or "3D Studio Motion showcase"
-    scenes = row.get("script") or []
-    if not scenes:
-        raise HTTPException(400, "Generate or add at least one storyboard scene first")
-
-    db.update_video3d(project_id, status="generating", progress=0.35, error=None)
-    broker.publish("video3d", _video3d_json(_require_video3d(project_id)))
-    try:
-        result = await video3d.build_and_validate_scene(
-            project_id=project_id,
-            idea=idea,
-            style=row["style"],
-            scenes=scenes,
-            aspect=row["aspect"],
-            duration=float(row["duration"]),
-            fps=int(row["fps"]),
-            hud=bool(row.get("hud", False)),
-            asset_paths=_video3d_asset_paths(row),
-            scene_asset_map=_video3d_scene_asset_map(scenes),
-        )
-    except (ProviderError, ValueError, RuntimeError) as err:
-        db.update_video3d(project_id, status="failed", error=str(err))
-        broker.publish("video3d", _video3d_json(_require_video3d(project_id)))
-        raise HTTPException(400, str(err)) from err
-
-    fields: dict[str, Any] = {
-        "status": "ready",
-        "progress": 0.5,
-        "error": result.get("warning"),
-    }
-    if result.get("firstFrame"):
-        fields["thumb_path"] = result["firstFrame"]
-    if result.get("sheet"):
-        fields["sheet_path"] = result["sheet"]
-    updated = _require_updated(db.update_video3d(project_id, **fields), "Video project")
-    payload = _video3d_json(updated)
-    broker.publish("video3d", payload)
-    return payload
-
-
-async def _run_video3d_render(project_id: str, *, reuse_voice_path: Path | None = None) -> None:
-    row = _require_video3d(project_id)
-    ws = video3d.workspace_dir(project_id)
-    folder = Path(row.get("folder") or default_folder())
-    loop = asyncio.get_running_loop()
-
-    def _on_progress(frac: float) -> None:
-        pct = round(min(0.98, max(0.05, frac)), 3)
-
-        def _apply() -> None:
-            db.update_video3d(project_id, progress=pct)
-            broker.publish("video3d", {"id": project_id, "status": "rendering", "progress": pct})
-
-        loop.call_soon_threadsafe(_apply)
-
-    try:
-        scenes = list(row.get("script") or [])
-        duration = float(row.get("duration") or 8.0)
-        voice = str(row.get("voice") or "none")
-        voice_rate = str(row.get("voice_rate") or "+0%")
-        bgm_mode = str(row.get("bgm") or "upbeat")
-        hud_enabled = bool(row.get("hud", True))
-        voice_path: Path | None = None
-
-        if reuse_voice_path is not None and reuse_voice_path.is_file():
-            ws.mkdir(parents=True, exist_ok=True)
-            copied_voice = ws / "voiceover.mp3"
-            if reuse_voice_path.resolve() != copied_voice.resolve():
-                await asyncio.to_thread(shutil.copy2, reuse_voice_path, copied_voice)
-            voice_path = copied_voice
-            w, h = video3d.video_dimensions(row["aspect"])
-            clamped_fps = max(12, min(60, int(row["fps"])))
-            frames = max(clamped_fps, int(round(duration * clamped_fps)))
-            video3d.write_scene_workspace(
-                ws,
-                settings={
-                    "width": w,
-                    "height": h,
-                    "fps": clamped_fps,
-                    "frames": frames,
-                    "hud": hud_enabled,
-                    "style": video3d.normalize_style(row.get("style")),
-                },
-                scenes=scenes,
-                asset_paths=_video3d_asset_paths(row),
-                scene_asset_map=_video3d_scene_asset_map(scenes),
-            )
-            db.update_video3d(project_id, progress=0.14)
-        elif voice != "none" and scenes and tts.is_tts_available():
-            broker.publish("video3d", {"id": project_id, "status": "rendering", "progress": 0.04})
-            vo = await tts.synthesize_storyboard_voiceover(
-                scenes,
-                voice=voice,
-                rate=voice_rate,
-                work_dir=ws,
-                on_progress=lambda frac: _on_progress(0.04 + 0.14 * frac),
-            )
-            voice_path = Path(vo["audioPath"])
-            scenes = list(vo["scenes"])
-            duration = float(vo["duration"])
-            w, h = video3d.video_dimensions(row["aspect"])
-            clamped_fps = max(12, min(60, int(row["fps"])))
-            frames = max(clamped_fps, int(round(duration * clamped_fps)))
-            video3d.write_scene_workspace(
-                ws,
-                settings={
-                    "width": w,
-                    "height": h,
-                    "fps": clamped_fps,
-                    "frames": frames,
-                    "hud": hud_enabled,
-                    "style": video3d.normalize_style(row.get("style")),
-                },
-                scenes=scenes,
-                asset_paths=_video3d_asset_paths(row),
-                scene_asset_map=_video3d_scene_asset_map(scenes),
-            )
-            db.update_video3d(project_id, script=scenes, duration=duration, progress=0.14)
-
-        bgm_path: Path | None = None
-        if bgm_mode == "custom" and row.get("audio_asset"):
-            candidate = Path(str(row["audio_asset"]))
-            if candidate.is_file():
-                bgm_path = candidate
-        elif bgm_mode in ("upbeat", "ambient"):
-            bgm_path = await asyncio.to_thread(tts.generate_builtin_bgm, bgm_mode, duration + 1.0, ws / f"bgm_{bgm_mode}.mp3")
-
-        sfx_path = await asyncio.to_thread(tts.generate_sfx_track, scenes, duration, ws / "sfx.mp3")
-
-        rendered = await asyncio.to_thread(
-            video3d.render_scene,
-            ws,
-            "video",
-            captions=bool(row.get("captions")),
-            hud=hud_enabled,
-            scenes=scenes,
-            audio_path=voice_path,
-            bgm_path=bgm_path,
-            sfx_path=sfx_path,
-            on_progress=lambda frac: _on_progress(0.14 + 0.84 * frac),
-        )
-        stem = re.sub(r"[\W_]+", "-", str(row["name"]).lower()).strip("-")[:40] or "video3d"
-        filename = f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}.mp4"
-        target = await asyncio.to_thread(files.save_video, Path(rendered["video"]), folder, filename)
-        w, h = video3d.video_dimensions(row["aspect"])
-        db.insert_asset(
-            str(target),
-            "video",
-            w,
-            h,
-            False,
-            {
-                "kind": "video3d",
-                "projectId": project_id,
-                "name": target.name,
-                "style": video3d.normalize_style(row.get("style")),
-                "aspect": row["aspect"],
-                "duration": duration,
-                "fps": row["fps"],
-                "voice": voice,
-                "bgm": bgm_mode,
-                "createdAt": time.time(),
-            },
-        )
-        updated = _require_updated(
-            db.update_video3d(
-                project_id,
-                status="done",
-                progress=1.0,
-                error=None,
-                video_path=str(target),
-                thumb_path=rendered.get("firstFrame"),
-                sheet_path=rendered.get("sheet"),
-            ),
-            "Video project",
-        )
-        db.upsert_folder(str(folder), folder.name, touch=True)
-        broker.publish("folder", {"path": str(folder)})
-        broker.publish("video3d", _video3d_json(updated))
-    except Exception as err:
-        db.update_video3d(project_id, status="failed", error=str(err))
-        row_after = db.get_video3d(project_id)
-        if row_after:
-            broker.publish("video3d", _video3d_json(row_after))
-    finally:
-        _video3d_tasks.pop(project_id, None)
-
-
-@router.post("/video3d/{project_id}/render")
-async def video3d_render(project_id: str) -> dict[str, Any]:
-    row = _require_video3d(project_id)
-    case_dir = video3d.workspace_dir(project_id) / "case"
-    if not (case_dir / "host.js").is_file() or not (case_dir / "index.html").is_file():
-        raise HTTPException(400, "Build the video scene before rendering MP4")
-    if not video3d.is_playwright_available() or not video3d.is_ffmpeg_available():
-        raise HTTPException(400, "MP4 rendering requires Playwright Chromium and FFmpeg in the container")
-    existing = _video3d_tasks.get(project_id)
-    if existing and not existing.done():
-        return _video3d_json(row)
-    updated = _require_updated(db.update_video3d(project_id, status="rendering", progress=0.02, error=None), "Video project")
-    payload = _video3d_json(updated)
-    broker.publish("video3d", payload)
-    _video3d_tasks[project_id] = asyncio.create_task(_run_video3d_render(project_id))
-    return payload
-
-
-@router.get("/video3d/{project_id}/scene/{file_path:path}")
-async def video3d_scene_file(project_id: str, file_path: str) -> FileResponse:
-    if ".." in Path(file_path).parts or file_path.startswith("/"):
-        raise HTTPException(403, "Invalid scene file path")
-    normalized = file_path.lstrip("/")
-    ws = video3d.workspace_dir(project_id).resolve()
-    target = (ws / normalized).resolve()
-    allowed = any(target.is_relative_to(ws / sub) for sub in ("case", "assets"))
-    allowed_suffixes = {".html", ".js", ".mjs", ".css", ".json", ".png", ".jpg", ".jpeg", ".webp"}
-    if not allowed or target.suffix.lower() not in allowed_suffixes:
-        raise HTTPException(403, "Scene file access denied")
-    if not target.is_file():
-        raise HTTPException(404, "Scene file not found")
-    media_type = "text/javascript" if target.suffix.lower() in {".js", ".mjs"} else None
-    return FileResponse(target, media_type=media_type)
 
 
 # ---------- live events ----------

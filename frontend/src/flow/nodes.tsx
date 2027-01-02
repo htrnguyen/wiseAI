@@ -2,8 +2,29 @@
 import "@xyflow/react/dist/style.css";
 import { createContext, memo, useContext, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Handle, NodeResizer, Position, useEdges, useNodes, type NodeProps } from "@xyflow/react";
-import { AlertCircle, Check, Clapperboard, Clock, ImagePlus, MessageSquareText, Package, Plus, Scissors, Sparkles, StickyNote, UserRound, Wand2, X } from "lucide-react";
-import type { Asset, NodeState, NoteColor } from "../lib/api";
+import {
+  AlertCircle,
+  Camera,
+  Check,
+  Clapperboard,
+  Clock,
+  Copy,
+  Crop,
+  FileText,
+  Film,
+  ImagePlus,
+  MessageSquareText,
+  Package,
+  Scissors,
+  Sparkles,
+  StickyNote,
+  Type,
+  UserRound,
+  Wand2,
+  X,
+  Plus,
+} from "lucide-react";
+import type { Asset, NodeState, NoteColor, SocialCopyResult } from "../lib/api";
 import { usePreview } from "../lib/events";
 import { uploadImages } from "../components/composer/ImageStrip";
 import { stepLabel } from "../components/media/ImageCard";
@@ -19,6 +40,8 @@ import {
   inheritedRefIds,
   nodeTitle,
   refBreakdown,
+  type BannerOverlayFlowNode,
+  type ExtractFrameFlowNode,
   type FlowNode,
   type GenerateFlowNode,
   type ImageFlowNode,
@@ -27,7 +50,10 @@ import {
   type ProductFlowNode,
   type PromptPlanFlowNode,
   type RemoveBgFlowNode,
-  type Video3DFlowNode,
+  type ResizeCropFlowNode,
+  type SocialCopyFlowNode,
+  type StitchVideoFlowNode,
+  type VideoFlowNode,
 } from "./graph";
 import s from "./flow.module.css";
 
@@ -478,15 +504,15 @@ function MultiRefNode({
           <button type="button" className={cx(s.dropHint, "nodrag")} onClick={() => fileInput.current?.click()}>
             {icon}
             <span>{emptyTitle}</span>
-            <span className={s.dropSub}>Optional · click or drag</span>
+            <span className={s.dropSub}>Tùy chọn · nhấn hoặc kéo thả</span>
           </button>
         ) : (
-          <div className={s.resultHint}>No photos</div>
+          <div className={s.resultHint}>Chưa có ảnh</div>
         )}
       </div>
       <div className={s.miniChips}>
         <span className={cx(s.mini, assets.length > 0 && s.miniAccent)}>
-          {assets.length}/{maxCount} photos
+          {assets.length}/{maxCount} ảnh
         </span>
       </div>
       {data.notes?.trim() && <p className={s.multiRefNotes}>{data.notes}</p>}
@@ -517,7 +543,7 @@ export const KolNode = memo(function KolNode({ id, data, selected }: NodeProps<K
       data={data}
       maxCount={MAX_KOL_ASSETS}
       roleLabel="KOL"
-      emptyTitle={`Drop KOL photos (1–${MAX_KOL_ASSETS})`}
+      emptyTitle={`Kéo thả ảnh KOL (1–${MAX_KOL_ASSETS})`}
       icon={<UserRound size={15} />}
     />
   );
@@ -531,8 +557,8 @@ export const ProductNode = memo(function ProductNode({ id, data, selected }: Nod
       selected={selected}
       data={data}
       maxCount={MAX_PRODUCT_ASSETS}
-      roleLabel="Product"
-      emptyTitle={`Drop product photos (1–${MAX_PRODUCT_ASSETS})`}
+      roleLabel="Sản phẩm"
+      emptyTitle={`Kéo thả ảnh sản phẩm (1–${MAX_PRODUCT_ASSETS})`}
       icon={<Package size={15} />}
     />
   );
@@ -542,17 +568,17 @@ export const ProductNode = memo(function ProductNode({ id, data, selected }: Nod
 function aspectLabel(data: GenerateFlowNode["data"], hasAnyRef: boolean): string {
   switch (data.aspect) {
     case "auto":
-      return hasAnyRef ? "Match 1" : "1:1";
+      return hasAnyRef ? "Theo ảnh 1" : "1:1";
     case "16:9":
       return "Banner 16:9";
     case "1:1":
-      return "Square 1:1";
+      return "Vuông 1:1";
     case "9:16":
       return "Story 9:16";
     case "4:5":
-      return "Portrait 4:5";
+      return "Dọc 4:5";
     case "3:4":
-      return "Portrait 3:4";
+      return "Dọc 3:4";
     default:
       return data.aspect;
   }
@@ -575,7 +601,7 @@ export const GenerateNode = memo(function GenerateNode({ id, data, selected }: N
         <p className={s.prompt}>{data.prompt}</p>
       ) : !hasPromptSource ? (
         <p className={cx(s.prompt, s.promptMissing)}>
-          <AlertCircle size={14} /> Add a prompt
+          <AlertCircle size={14} /> Chưa có mô tả
         </p>
       ) : null}
       <div className={cx(s.miniChips, !data.prompt.trim() && hasPromptSource && s.miniChipsCompact)}>
@@ -597,7 +623,7 @@ export const GenerateNode = memo(function GenerateNode({ id, data, selected }: N
         {refs.product > 0 && <span className={cx(s.mini, s.miniProduct)}>{refs.product} Product</span>}
         {refs.other > 0 && <span className={cx(s.mini, s.miniAccent)}>{refs.other === 1 ? "1 ref" : `${refs.other} refs`}</span>}
       </div>
-      <Result id={id} state={state} preview={preview} emptyHint="The result appears here" transparent={data.transparent} />
+      <Result id={id} state={state} preview={preview} emptyHint="Kết quả sẽ hiện tại đây" transparent={data.transparent} />
     </NodeCard>
   );
 });
@@ -683,7 +709,7 @@ export const RemoveBackgroundNode = memo(function RemoveBackgroundNode({ id, sel
 });
 
 // ---------- Note ----------
-const NOTE_LABEL: Record<NoteColor, string> = { yellow: "Yellow", blue: "Blue", green: "Green", pink: "Pink", gray: "Gray" };
+const NOTE_LABEL: Record<NoteColor, string> = { yellow: "Vàng", blue: "Xanh dương", green: "Xanh lá", pink: "Hồng", gray: "Xám" };
 
 /** A sticky note: never runs, no connections. Type in it, pick a colour, drag a corner to resize. */
 export const NoteNode = memo(function NoteNode({ id, data, selected }: NodeProps<NoteFlowNode>) {
@@ -702,7 +728,7 @@ export const NoteNode = memo(function NoteNode({ id, data, selected }: NodeProps
       )}
       <div className={s.noteHeader} title={editable ? "Drag to move" : undefined}>
         <StickyNote size={13} />
-        <span className={s.noteLabel}>Note</span>
+        <span className={s.noteLabel}>Ghi chú</span>
         {editable && selected && (
           <span className={cx(s.swatches, "nodrag")} role="radiogroup" aria-label="Note colour">
             {NOTE_COLORS.map((c) => (
@@ -724,27 +750,44 @@ export const NoteNode = memo(function NoteNode({ id, data, selected }: NodeProps
         <textarea
           className={cx(s.noteText, "nodrag", "nowheel")}
           value={data.text}
-          placeholder="Write a note…"
-          aria-label="Note text"
+          placeholder="Viết ghi chú…"
+          aria-label="Nội dung ghi chú"
           onChange={(e) => ctx.onNoteChange?.(id, { text: e.target.value })}
         />
       ) : (
-        <div className={cx(s.noteText, s.noteRead, "nowheel")}>{data.text || <span className={s.noteEmpty}>Empty note</span>}</div>
+        <div className={cx(s.noteText, s.noteRead, "nowheel")}>{data.text || <span className={s.noteEmpty}>Ghi chú trống</span>}</div>
       )}
     </div>
   );
 });
 
-// ---------- 3D Studio Motion Video ----------
-const VIDEO_STYLE_LABEL: Record<string, string> = {
-  editorial: "3D Studio Motion",
+// ---------- AI Video (Google Flow API) ----------
+const VIDEO_MODE_LABEL: Record<string, string> = {
+  text: "Văn bản",
+  frames: "Ảnh đầu–cuối",
+  ingredients: "Ảnh tham chiếu",
 };
 
-export const Video3DNode = memo(function Video3DNode({ id, data, selected }: NodeProps<Video3DFlowNode>) {
+const BANNER_THEME_LABEL: Record<string, string> = {
+  dark: "Tối sang",
+  light: "Sáng",
+  promo: "Khuyến mãi",
+  luxury: "Cao cấp",
+};
+
+const COPY_PLATFORM_LABEL: Record<string, string> = {
+  tiktok: "TikTok",
+  facebook: "Facebook",
+  instagram: "Instagram",
+  threads: "Threads",
+  shopee: "Shopee",
+};
+
+export const VideoNode = memo(function VideoNode({ id, data, selected }: NodeProps<VideoFlowNode>) {
   const { ctx, state } = useNodeRun(id);
   const edges = useEdges();
   const refCount = edges.filter((e) => e.target === id).length;
-  let parsedResult: { projectId?: string; videoUrl?: string; thumbUrl?: string } | null = null;
+  let parsedResult: { jobId?: string; videoUrl?: string; thumbUrl?: string } | null = null;
   if (state?.result) {
     try {
       parsedResult = JSON.parse(state.result);
@@ -755,46 +798,197 @@ export const Video3DNode = memo(function Video3DNode({ id, data, selected }: Nod
   const videoUrl = parsedResult?.videoUrl ?? state?.outputs.find((o) => o.kind === "video")?.url ?? null;
 
   return (
-    <NodeCard id={id} type="video3d" selected={selected} icon={<Clapperboard size={15} />} input state={state}>
-      <div className={s.chips}>
-        <span className={s.chip}>{VIDEO_STYLE_LABEL[data.style] ?? "3D Studio Motion"}</span>
-        <span className={s.chip}>{data.aspect}</span>
-        <span className={s.chip}>{data.duration}s</span>
-        {refCount > 0 && <span className={s.chip}>{refCount} in</span>}
+    <NodeCard id={id} type="video" selected={selected} icon={<Clapperboard size={15} />} input output state={state}>
+      <div className={cx(s.miniChips, s.miniChipsCompact)}>
+        <span className={s.mini}>{VIDEO_MODE_LABEL[data.mode] ?? "Ảnh đầu–cuối"}</span>
+        <span className={s.mini}>{data.aspect}</span>
+        <span className={s.mini}>{data.duration}s</span>
+        {refCount > 0 && <span className={s.mini}>{refCount} nguồn</span>}
       </div>
       {data.prompt?.trim() && (
-        <div className={s.muted} style={{ fontSize: 12, lineHeight: 1.35, marginTop: 6, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+        <p className={cx(s.prompt, s.nodeTextNote)}>
           {data.prompt}
-        </div>
+        </p>
       )}
-      <div className={s.result} style={{ marginTop: 8, overflow: "hidden" }}>
+      <div className={s.result} style={{ overflow: "hidden" }}>
         {videoUrl ? (
           <video src={videoUrl} controls muted loop style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
         ) : state?.status === "running" ? (
           <div className={s.resultHint}>
             <ProgressRing size={20} stroke={2.5} value={state.progress || undefined} />
-            <span>Rendering… {Math.round((state.progress || 0) * 100)}%</span>
+            <span>Đang tạo… {Math.round((state.progress || 0) * 100)}%</span>
           </div>
         ) : state?.status === "failed" ? (
           <div className={s.resultError}>
             <AlertCircle size={15} />
-            <span>{state.error || "3D render failed"}</span>
+            <span>{state.error || "Tạo video thất bại"}</span>
           </div>
         ) : (
           <div className={s.resultHint}>
             <Clapperboard size={16} aria-hidden="true" />
-            <span>{ctx.readOnly ? "No video" : "3D Canvas + FFmpeg"}</span>
+            <span>{ctx.readOnly ? "Chưa có video" : "API Video AI"}</span>
           </div>
         )}
       </div>
-      {parsedResult?.projectId && (
+      {parsedResult?.jobId && (
         <a
-          href={`/video3d/${parsedResult.projectId}`}
+          href="/video"
           className="nodrag"
           style={{ display: "inline-block", marginTop: 6, fontSize: 11, fontWeight: 600, color: "var(--accent-soft-text)", textDecoration: "none" }}
         >
-          Open in 3D Studio →
+          Mở trong trang Video →
         </a>
+      )}
+    </NodeCard>
+  );
+});
+
+// ---------- Extract Frame ----------
+export const ExtractFrameNode = memo(function ExtractFrameNode({ id, data, selected }: NodeProps<ExtractFrameFlowNode>) {
+  const { state, preview } = useNodeRun(id);
+  return (
+    <NodeCard id={id} type="extractFrame" selected={selected} icon={<Camera size={15} />} input output state={state}>
+      <div className={cx(s.miniChips, s.miniChipsCompact)}>
+        <span className={s.mini}>{data.position === "first" ? "Khung đầu" : "Khung cuối"}</span>
+        <span className={s.mini}>PNG</span>
+      </div>
+      <Result id={id} state={state} preview={preview} emptyHint="Trích 1 khung hình từ video để nối cảnh tiếp" />
+    </NodeCard>
+  );
+});
+
+// ---------- Stitch Video ----------
+export const StitchVideoNode = memo(function StitchVideoNode({ id, data, selected }: NodeProps<StitchVideoFlowNode>) {
+  const { state } = useNodeRun(id);
+  const edges = useEdges();
+  const clipCount = edges.filter((e) => e.target === id).length;
+  let parsedResult: { videoUrl?: string } | null = null;
+  if (state?.result) {
+    try {
+      parsedResult = JSON.parse(state.result);
+    } catch {
+      parsedResult = null;
+    }
+  }
+  const videoUrl = parsedResult?.videoUrl ?? state?.outputs.find((o) => o.kind === "video")?.url ?? null;
+  return (
+    <NodeCard id={id} type="stitchVideo" selected={selected} icon={<Film size={15} />} input output state={state}>
+      <div className={cx(s.miniChips, s.miniChipsCompact)}>
+        <span className={s.mini}>{data.ratio || "9:16"}</span>
+        <span className={s.mini}>{data.fps || 30} fps</span>
+        {clipCount > 0 && <span className={s.mini}>{clipCount} cảnh</span>}
+      </div>
+      <div className={s.result} style={{ overflow: "hidden" }}>
+        {videoUrl ? (
+          <video src={videoUrl} controls muted loop style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+        ) : state?.status === "running" ? (
+          <div className={s.resultHint}>
+            <ProgressRing size={20} stroke={2.5} value={state.progress || undefined} />
+            <span>Đang ghép MP4…</span>
+          </div>
+        ) : state?.status === "failed" ? (
+          <div className={s.resultError}>
+            <AlertCircle size={15} />
+            <span>{state.error || "Ghép video thất bại"}</span>
+          </div>
+        ) : (
+          <div className={s.resultHint}>
+            <Film size={16} aria-hidden="true" />
+            <span>Ghép nhiều cảnh thành 1 MP4</span>
+          </div>
+        )}
+      </div>
+    </NodeCard>
+  );
+});
+
+// ---------- Banner Overlay ----------
+export const BannerOverlayNode = memo(function BannerOverlayNode({ id, data, selected }: NodeProps<BannerOverlayFlowNode>) {
+  const { state, preview } = useNodeRun(id);
+  return (
+    <NodeCard id={id} type="bannerOverlay" selected={selected} icon={<Type size={15} />} input output state={state}>
+      <div className={cx(s.miniChips, s.miniChipsCompact)}>
+        <span className={s.mini}>{BANNER_THEME_LABEL[data.theme] ?? "Tối sang"}</span>
+        {data.badge?.trim() && <span className={cx(s.mini, s.miniAccent)}>{data.badge}</span>}
+      </div>
+      {data.headline?.trim() && (
+        <p className={cx(s.prompt, s.nodeTextNote)}>
+          {data.headline}
+        </p>
+      )}
+      <Result id={id} state={state} preview={preview} emptyHint="Chèn tiêu đề, badge, CTA & logo" />
+    </NodeCard>
+  );
+});
+
+// ---------- Resize / Smart Crop ----------
+export const ResizeCropNode = memo(function ResizeCropNode({ id, data, selected }: NodeProps<ResizeCropFlowNode>) {
+  const { state, preview } = useNodeRun(id);
+  const ratios = Array.isArray(data.ratios) && data.ratios.length ? data.ratios : ["1:1"];
+  return (
+    <NodeCard id={id} type="resizeCrop" selected={selected} icon={<Crop size={15} />} input output state={state}>
+      <div className={cx(s.miniChips, s.miniChipsCompact)}>
+        {ratios.slice(0, 4).map((r) => (
+          <span key={r} className={s.mini}>
+            {r}
+          </span>
+        ))}
+        {ratios.length > 4 && <span className={s.mini}>+{ratios.length - 4}</span>}
+      </div>
+      <Result id={id} state={state} preview={preview} emptyHint="Xuất đồng loạt nhiều tỷ lệ không tốn API" />
+    </NodeCard>
+  );
+});
+
+// ---------- Social Copy ----------
+export const SocialCopyNode = memo(function SocialCopyNode({ id, data, selected }: NodeProps<SocialCopyFlowNode>) {
+  const { state } = useNodeRun(id);
+  let parsed: SocialCopyResult | null = null;
+  if (state?.result) {
+    try {
+      parsed = JSON.parse(state.result) as SocialCopyResult;
+    } catch {
+      parsed = null;
+    }
+  }
+  const snippet = parsed?.hooks?.[0] || parsed?.caption || "";
+  return (
+    <NodeCard id={id} type="socialCopy" selected={selected} icon={<FileText size={15} />} input state={state}>
+      <div className={cx(s.miniChips, s.miniChipsCompact)}>
+        <span className={s.mini}>{COPY_PLATFORM_LABEL[data.platform] ?? data.platform}</span>
+        {parsed?.hashtags?.length ? <span className={cx(s.mini, s.miniAccent)}>{parsed.hashtags.length} tag</span> : null}
+      </div>
+      {snippet ? (
+        <div className={s.copyNodePreview}>
+          <p className={s.copyNodeSnippet}>{snippet}</p>
+          <button
+            type="button"
+            className={cx(s.miniBtn, "nodrag")}
+            title="Sao chép caption"
+            onClick={(e) => {
+              e.stopPropagation();
+              const full = [parsed?.caption, parsed?.cta, (parsed?.hashtags ?? []).join(" ")].filter(Boolean).join("\n\n");
+              navigator.clipboard?.writeText(full || snippet).then(() => toast("Đã sao chép caption"));
+            }}
+          >
+            <Copy size={12} />
+            Chép
+          </button>
+        </div>
+      ) : state?.status === "running" ? (
+        <div className={cx(s.resultHint, s.nodeStatusPad)}>
+          <ProgressRing size={18} stroke={2.4} />
+          <span>Đang viết caption…</span>
+        </div>
+      ) : state?.status === "failed" ? (
+        <div className={cx(s.resultError, s.nodeStatusPad)}>
+          <AlertCircle size={14} />
+          <span>{state.error || "Viết caption thất bại"}</span>
+        </div>
+      ) : (
+        <p className={cx(s.prompt, s.nodeTextNoteMuted)}>
+          {data.brief?.trim() || "Tự viết hook, caption, CTA & hashtag từ ảnh/video."}
+        </p>
       )}
     </NodeCard>
   );
@@ -808,6 +1002,11 @@ export const nodeTypes = {
   generate: GenerateNode,
   removeBackground: RemoveBackgroundNode,
   promptPlan: PromptPlanNode,
-  video3d: Video3DNode,
+  video: VideoNode,
+  extractFrame: ExtractFrameNode,
+  stitchVideo: StitchVideoNode,
+  bannerOverlay: BannerOverlayNode,
+  resizeCrop: ResizeCropNode,
+  socialCopy: SocialCopyNode,
   note: NoteNode,
 };

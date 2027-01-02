@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect } from "react";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
 import { Spinner, Toaster } from "./components/ui";
 import s from "./components/Shell.module.css";
@@ -12,7 +12,7 @@ import { Workflows } from "./pages/Workflows";
 // The canvas (React Flow) is only loaded when a workflow or run is opened.
 const WorkflowEditor = lazy(() => import("./pages/WorkflowEditor").then((m) => ({ default: m.WorkflowEditor })));
 const RunView = lazy(() => import("./pages/RunView").then((m) => ({ default: m.RunView })));
-const Video3D = lazy(() => import("./pages/Video3D").then((m) => ({ default: m.Video3D })));
+const Video = lazy(() => import("./pages/Video").then((m) => ({ default: m.Video })));
 
 export function App() {
   useEffect(() => startEvents(), []);
@@ -31,8 +31,9 @@ export function App() {
             <Route path="/" element={<Create />} />
             <Route path="/workflows" element={<Workflows />} />
             <Route path="/workflows/:id" element={<WorkflowEditor />} />
-            <Route path="/video3d" element={<Video3D />} />
-            <Route path="/video3d/:id" element={<Video3D />} />
+            <Route path="/video" element={<Video />} />
+            <Route path="/video/:id" element={<Video />} />
+            <Route path="/video3d/*" element={<Navigate to="/video" replace />} />
             <Route path="/runs/:id" element={<RunView />} />
             <Route path="/activity" element={<Activity />} />
             <Route path="/library" element={<Library />} />

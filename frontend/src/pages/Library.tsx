@@ -3,9 +3,11 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Check,
   CheckSquare,
+  ChevronDown,
   Clapperboard,
   Copy,
   Folder as FolderIcon,
+  FolderCheck,
   FolderPlus,
   FolderX,
   Image as ImageIcon,
@@ -177,7 +179,7 @@ export function Library() {
     try {
       const assets = await Promise.all(selectedPaths.slice(0, 8).map((p) => api.assetFromPath(p)));
       sendToVideo(assets);
-      navigate("/video3d");
+      navigate("/video");
     } catch (e) {
       errorToast(e);
     }
@@ -210,7 +212,7 @@ export function Library() {
   async function sendImageToVideo(image: FolderImage) {
     try {
       sendToVideo([await api.assetFromPath(image.path)]);
-      navigate("/video3d");
+      navigate("/video");
     } catch (e) {
       errorToast(e);
     }
@@ -318,13 +320,13 @@ export function Library() {
                   </Button>
                 )}
                 {path === defaultFolder ? (
-                  <span className={s.badge}>
-                    <Check size={15} /> Đang lưu ảnh mới tại đây
+                  <span className={s.badge} title="Ảnh mới sẽ tự động lưu vào thư mục này">
+                    <Check size={14} aria-hidden="true" /> Mặc định
                   </span>
                 ) : (
                   folder?.exists !== false && (
-                    <Button size="sm" onClick={() => makeDefault(path)}>
-                      Lưu ảnh mới vào đây
+                    <Button size="sm" icon={<FolderCheck size={14} aria-hidden="true" />} onClick={() => makeDefault(path)}>
+                      Đặt mặc định
                     </Button>
                   )
                 )}
@@ -355,13 +357,13 @@ export function Library() {
                 </Button>
                 {selectedPaths.length > 0 && (
                   <div className={s.bulkBar}>
-                    <Button size="sm" variant="primary" icon={<Clapperboard size={13} />} onClick={() => void sendSelectedToVideo()}>
-                      Tạo video ({selectedPaths.length}) →
+                    <Button size="sm" variant="primary" icon={<Clapperboard size={13} aria-hidden="true" />} onClick={() => void sendSelectedToVideo()}>
+                      Video ({selectedPaths.length})
                     </Button>
-                    <Button size="sm" variant="secondary" icon={<ImagePlus size={13} />} onClick={() => void sendSelectedToCreate()}>
-                      Gửi Tạo ảnh
+                    <Button size="sm" variant="secondary" icon={<Sparkles size={13} aria-hidden="true" />} onClick={() => void sendSelectedToCreate()}>
+                      Tạo ảnh
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setSelectedPaths([])}>
+                    <Button size="sm" variant="ghost" icon={<X size={13} aria-hidden="true" />} onClick={() => setSelectedPaths([])}>
                       Bỏ chọn
                     </Button>
                   </div>
@@ -408,7 +410,7 @@ export function Library() {
                   })}
                 </div>
                 {items.length < total && (
-                  <Button className={s.loadMore} onClick={loadMore} loading={loadingMore}>
+                  <Button className={s.loadMore} icon={<ChevronDown size={14} aria-hidden="true" />} onClick={loadMore} loading={loadingMore}>
                     Tải thêm
                   </Button>
                 )}

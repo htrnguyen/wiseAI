@@ -1,6 +1,6 @@
 // Hands images (and optionally a prompt or aspect) between Create, Library, and Video screens.
 import { create } from "zustand";
-import type { Asset, Video3DAspect } from "./api";
+import type { Asset, VideoAspect } from "./api";
 
 interface Handoff {
   images: Asset[];
@@ -25,19 +25,19 @@ export function takeHandoff(): { images: Asset[]; prompt: string | null } {
 interface VideoHandoff {
   images: Asset[];
   prompt: string | null;
-  aspect: Video3DAspect | null;
+  aspect: VideoAspect | null;
   seq: number;
 }
 
 export const useVideoHandoff = create<VideoHandoff>(() => ({ images: [], prompt: null, aspect: null, seq: 0 }));
 
-/** Queue images (and optional brief/aspect) for Video Studio; navigate to "/video3d" afterwards. */
-export function sendToVideo(images: Asset[], prompt: string | null = null, aspect: Video3DAspect | null = null) {
+/** Queue images (and optional brief/aspect) for Video Studio; navigate to "/video" afterwards. */
+export function sendToVideo(images: Asset[], prompt: string | null = null, aspect: VideoAspect | null = null) {
   useVideoHandoff.setState((s) => ({ images, prompt, aspect, seq: s.seq + 1 }));
 }
 
-/** Video3D calls this once to take what was handed over. */
-export function takeVideoHandoff(): { images: Asset[]; prompt: string | null; aspect: Video3DAspect | null } {
+/** Video calls this once to take what was handed over. */
+export function takeVideoHandoff(): { images: Asset[]; prompt: string | null; aspect: VideoAspect | null } {
   const { images, prompt, aspect } = useVideoHandoff.getState();
   useVideoHandoff.setState({ images: [], prompt: null, aspect: null });
   return { images, prompt, aspect };

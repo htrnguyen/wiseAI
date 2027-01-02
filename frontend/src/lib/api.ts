@@ -95,7 +95,7 @@ export interface FileInfo {
   meta: StudioMeta | null;
 }
 
-export type EndpointKind = "llm" | "image";
+export type EndpointKind = "llm" | "image" | "video";
 
 export interface EndpointStatus {
   configured: boolean;
@@ -114,6 +114,7 @@ export interface EndpointStatus {
 export interface ProviderEndpoints {
   llm: EndpointStatus;
   image: EndpointStatus;
+  video?: EndpointStatus;
 }
 
 export interface ProviderStatus {
@@ -127,6 +128,7 @@ export interface ProviderStatus {
   imageEditModel: string;
   imageFallbackModel?: string;
   textModel: string;
+  videoModel?: string;
   multiImageEdit: boolean;
   maxConcurrency: number;
   endpoints?: ProviderEndpoints;
@@ -154,14 +156,17 @@ export interface ProviderSettingsPatch {
   imageEditModel?: string;
   imageFallbackModel?: string;
   textModel?: string;
+  videoModel?: string;
   multiImageEdit?: boolean;
   maxConcurrency?: number;
   llm?: EndpointSettingsPatch;
   image?: EndpointSettingsPatch;
+  video?: EndpointSettingsPatch;
 }
 
 export interface ProviderModels {
   imageModels: string[];
+  videoModels?: string[];
   textModels: string[];
   allModels: string[];
   total: number;
@@ -170,9 +175,11 @@ export interface ProviderModels {
 
 export interface ProviderTestResult {
   ok: boolean;
-  kind?: "text" | "image";
+  kind?: "text" | "image" | "video";
   model: string;
   bytes?: number;
+  modelsCount?: number;
+  note?: string;
 }
 
 export interface SettingsResponse {
@@ -186,98 +193,141 @@ export interface Status {
   buildId?: string;
 }
 
-// ---- Graph (shared by workflows and runs; the same shape React Flow uses) ----
+export type WorkflowStarter = "blank" | "combine" | "cutout" | "social_set" | "ecommerce_kit" | "video_story" | "video_reel";
 /** "note" is a sticky note on the canvas; it never runs and has no connections. */
-export type NodeType = "image" | "kol" | "product" | "generate" | "removeBackground" | "promptPlan" | "video3d" | "note";
+export type NodeType =
+  | "image"
+  | "kol"
+  | "product"
+  | "generate"
+  | "removeBackground"
+  | "promptPlan"
+  | "video"
+  | "extractFrame"
+  | "stitchVideo"
+  | "bannerOverlay"
+  | "resizeCrop"
+  | "socialCopy"
+  | "note";
 
-export type Video3DStyle = "editorial" | "photo_motion";
-export type Video3DAspect = "9:16" | "3:4" | "4:5" | "1:1" | "4:3" | "16:9";
-export type Video3DCameraMotion = "push" | "orbit" | "handheld" | "parallax";
-export type Video3DTransition = "fade" | "cut" | "zoom" | "slide";
-export type Video3DBgm = "upbeat" | "ambient" | "custom" | "none";
-export type SocialPlatform = "facebook" | "instagram" | "threads";
+export type VideoAspect = "9:16" | "3:4" | "4:5" | "1:1" | "4:3" | "16:9";
+export type VideoGenRatio = VideoAspect;
+export type VideoMode = "text" | "frames" | "ingredients";
+export type VideoCameraMotion =
+  | ""
+  | "static"
+  | "dolly_in"
+  | "dolly_out"
+  | "pan_left"
+  | "pan_right"
+  | "tilt_up"
+  | "orbit"
+  | "tracking"
+  | "handheld";
+export type VideoJobStatus = "queued" | "running" | "done" | "failed" | "canceled";
 
-export interface Video3DVoiceOption {
-  id: string;
-  label: string;
-  lang: string;
-}
-
-export interface Video3DPreset {
-  id: Video3DStyle;
-  label: string;
-  description: string;
-}
-
-export interface Video3DScene {
-  index: number;
-  layout?: string;
-  pose?: string;
-  eyebrow?: string;
-  stat?: string;
-  subtitle?: string;
-  badge?: string;
-  items?: { label: string; detail?: string; value?: number; unit?: string; good?: boolean | null }[];
-  title: string;
-  start: number;
-  end: number;
-  camera: string;
-  visual: string;
-  caption: string;
-  voiceover?: string;
-  svg?: string;
-  motion: string;
-  sceneRole?: string;
-  imageAssetId?: string;
-  imageUrl?: string;
-  imageThumbUrl?: string;
-  imagePrompt?: string;
-  cameraMotion?: Video3DCameraMotion;
-  transition?: Video3DTransition;
-  ctaText?: string;
-}
-
-export interface Video3DProject {
+export interface VideoProject {
   id: string;
   name: string;
-  idea: string;
-  style: Video3DStyle;
-  aspect: Video3DAspect;
-  duration: number;
-  fps: number;
-  assets: Asset[];
-  script: Video3DScene[];
-  audioAsset: string | null;
-  voice: string;
-  voiceRate: string;
-  bgm: Video3DBgm;
-  hud: boolean;
-  captions: boolean;
-  status: "draft" | "scripting" | "scripted" | "generating" | "ready" | "rendering" | "done" | "failed";
-  progress: number;
-  error: string | null;
-  videoUrl: string | null;
-  thumbUrl: string | null;
-  sheetUrl: string | null;
-  sceneUrl: string | null;
+  ratio: VideoGenRatio;
   folder: string | null;
-  groupId?: string | null;
+  timeline: string[];
+  clipCount: number;
+  coverUrl: string | null;
+  exportUrl: string | null;
   createdAt: number;
   updatedAt: number;
 }
 
-export interface Video3DNodeData {
+export interface VideoJob {
+  id: string;
+  projectId: string | null;
+  mode: VideoMode;
+  cameraMotion: VideoCameraMotion;
+  favorite: boolean;
+  sourceJobId: string | null;
+  remoteJobId: string | null;
+  model: string;
   prompt: string;
-  style: Video3DStyle;
-  aspect: Video3DAspect;
+  ratio: VideoGenRatio;
   duration: number;
-  fps: number;
-  voice?: string;
-  bgm?: Video3DBgm;
-  hud?: boolean;
-  captions: boolean;
+  assets: Asset[];
+  status: VideoJobStatus;
+  remoteStatus: string;
+  progress: number;
+  videoUrl: string | null;
+  remoteVideoUrl: string | null;
+  thumbUrl: string | null;
+  folder: string | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+}
+export type SocialPlatform = "facebook" | "instagram" | "threads";
+
+export interface VideoNodeData {
+  prompt: string;
+  mode: VideoMode;
+  aspect: VideoAspect;
+  duration: number;
+  model?: string;
   inputs: string[];
   folder: string | null;
+}
+
+export interface ExtractFrameNodeData {
+  position: "first" | "last";
+  inputs: string[];
+  folder: string | null;
+}
+
+export interface StitchVideoNodeData {
+  ratio: VideoAspect;
+  fps: 24 | 30;
+  inputs: string[];
+  folder: string | null;
+}
+
+export type BannerTheme = "dark" | "light" | "promo" | "luxury";
+export type BannerPosition = "bottom" | "top" | "center";
+
+export interface BannerOverlayNodeData {
+  headline: string;
+  subtext: string;
+  badge: string;
+  cta: string;
+  brand: string;
+  position: BannerPosition;
+  theme: BannerTheme;
+  inputs: string[];
+  folder: string | null;
+}
+
+export interface ResizeCropNodeData {
+  ratios: VideoAspect[];
+  fit: "cover" | "contain";
+  inputs: string[];
+  folder: string | null;
+}
+
+export type SocialCopyPlatform = "tiktok" | "facebook" | "instagram" | "threads" | "shopee";
+export type SocialCopyTone = "sales" | "luxury" | "story" | "casual";
+
+export interface SocialCopyNodeData {
+  platform: SocialCopyPlatform;
+  tone: SocialCopyTone;
+  brief: string;
+  inputs: string[];
+}
+
+export interface SocialCopyResult {
+  platform: SocialCopyPlatform | string;
+  tone: SocialCopyTone | string;
+  hooks: string[];
+  caption: string;
+  cta: string;
+  hashtags: string[];
 }
 
 export interface MultiRefNodeData {
@@ -322,7 +372,12 @@ export type NodeData =
   | GenerateNodeData
   | RemoveBackgroundNodeData
   | PromptPlanNodeData
-  | Video3DNodeData
+  | VideoNodeData
+  | ExtractFrameNodeData
+  | StitchVideoNodeData
+  | BannerOverlayNodeData
+  | ResizeCropNodeData
+  | SocialCopyNodeData
   | NoteNodeData;
 
 export interface GraphNode {
@@ -422,7 +477,7 @@ export interface EnhanceResult {
 }
 
 export type SocialCopyLength = "short" | "medium" | "long";
-export type PromptSourceKind = "builtin" | "github_json" | "huggingface" | "custom_json" | "civitai" | "mcp";
+export type PromptSourceKind = "builtin" | "github_json" | "huggingface" | "custom_json" | "civitai" | "prompthub_public" | "mcp";
 
 export interface ThreadCaption {
   threadId: string;
@@ -462,6 +517,12 @@ export interface PromptSyncAllResult {
   sources: PromptSource[];
 }
 
+export interface PromptCollectionCount {
+  key: string;
+  label: string;
+  count: number;
+}
+
 export interface PromptTemplate {
   id: string;
   sourceId: string;
@@ -478,6 +539,7 @@ export interface PromptTemplate {
   mediaUrl: string;
   topic: string;
   externalUrl: string;
+  collections?: string[];
   favorite: boolean;
   createdAt: number;
   updatedAt: number;
@@ -512,15 +574,6 @@ export interface CreateRequest extends GenerateSettings {
   parentRunId?: string | null;
   editFromAssetId?: string | null;
   smartEdit?: boolean;
-}
-
-export interface Video3DPresetsResponse {
-  presets: Video3DPreset[];
-  voices: Video3DVoiceOption[];
-  bgmOptions: { id: Video3DBgm; label: string }[];
-  ttsAvailable: boolean;
-  playwrightAvailable: boolean;
-  ffmpegAvailable: boolean;
 }
 
 // ---- transport ----
@@ -566,7 +619,7 @@ export const api = {
     apiBase?: string;
     apiKey?: string;
   }) => request<ProviderModels>("POST", "/api/provider/models", override ?? {}),
-  testProvider: (kind: "text" | "image" = "text") =>
+  testProvider: (kind: "text" | "image" | "video" = "text") =>
     request<ProviderTestResult>("POST", "/api/provider/test", { kind }),
 
   listDir: (path?: string) => request<FsListing>("GET", `/api/fs?${q({ path })}`),
@@ -622,6 +675,7 @@ export const api = {
         q?: string;
         category?: string;
         topic?: string;
+        collection?: string;
         mediaType?: "image" | "video";
         sourceId?: string;
         favorite?: boolean;
@@ -633,6 +687,7 @@ export const api = {
         items: PromptTemplate[];
         categories: string[];
         topics: PromptTopicCount[];
+        collections: PromptCollectionCount[];
         total: number;
         visualTotal: number;
         sync: PromptSyncSettings;
@@ -642,6 +697,7 @@ export const api = {
           q: params.q,
           category: params.category,
           topic: params.topic,
+          collection: params.collection,
           mediaType: params.mediaType,
           sourceId: params.sourceId,
           favorite: params.favorite ? "true" : undefined,
@@ -689,7 +745,7 @@ export const api = {
   },
 
   workflows: () => request<WorkflowSummary[]>("GET", "/api/workflows"),
-  createWorkflow: (body: { name?: string; graph?: Graph; folder?: string | null; starter?: "blank" | "combine" | "cutout" | "social_set" | "video_3d" }) =>
+  createWorkflow: (body: { name?: string; graph?: Graph; folder?: string | null; starter?: WorkflowStarter }) =>
     request<Workflow>("POST", "/api/workflows", body),
   workflow: (id: string) => request<Workflow>("GET", `/api/workflows/${id}`),
   saveWorkflow: (id: string, patch: { name?: string; graph?: Graph; folder?: string | null }) =>
@@ -698,7 +754,8 @@ export const api = {
   duplicateWorkflow: (id: string) => request<Workflow>("POST", `/api/workflows/${id}/duplicate`),
   exportWorkflow: (id: string) => request<Record<string, unknown>>("GET", `/api/workflows/${id}/export`),
   importWorkflow: (data: unknown) => request<Workflow>("POST", "/api/workflows/import", data),
-  runWorkflow: (id: string) => request<{ runId: string }>("POST", `/api/workflows/${id}/run`),
+  runWorkflow: (id: string, opts?: { fromNodeId?: string; reuseFromRunId?: string }) =>
+    request<{ runId: string }>("POST", `/api/workflows/${id}/run`, opts?.fromNodeId && opts?.reuseFromRunId ? opts : undefined),
 
   runs: (limit = 60) => request<RunSummary[]>("GET", `/api/runs?${q({ limit })}`),
   run: (id: string) => request<RunDetail>("GET", `/api/runs/${id}`),
@@ -708,82 +765,56 @@ export const api = {
   deleteRun: (id: string) => request<void>("DELETE", `/api/runs/${id}`),
   clearFinishedRuns: () => request<{ deleted: number }>("DELETE", "/api/runs"),
 
-  video3d: {
-    presets: () => request<Video3DPresetsResponse>("GET", "/api/video3d/presets"),
-    previewVoice: async (body: { voice: string; rate?: string; text?: string }): Promise<Blob> => {
-      const res = await fetch("/api/video3d/tts-preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        let message = `${res.status} ${res.statusText}`;
-        try {
-          const data = await res.json();
-          if (data?.error) message = data.error;
-        } catch {
-          /* keep status text */
-        }
-        throw new ApiError(message);
-      }
-      return await res.blob();
-    },
-    list: () => request<Video3DProject[]>("GET", "/api/video3d"),
-    create: (body: {
-      name?: string;
-      idea?: string;
-      style?: Video3DStyle;
-      aspect?: Video3DAspect;
+  videos: {
+    projects: () => request<VideoProject[]>("GET", "/api/videos/projects"),
+    createProject: (body: { name?: string; ratio?: VideoGenRatio; folder?: string | null }) =>
+      request<VideoProject>("POST", "/api/videos/projects", body),
+    getProject: (id: string) => request<VideoProject>("GET", `/api/videos/projects/${encodeURIComponent(id)}`),
+    updateProject: (
+      id: string,
+      body: Partial<{ name: string; ratio: VideoGenRatio; timeline: string[]; folder: string | null }>,
+    ) => request<VideoProject>("PATCH", `/api/videos/projects/${encodeURIComponent(id)}`, body),
+    deleteProject: (id: string, deleteVideos = false) =>
+      request<void>("DELETE", `/api/videos/projects/${encodeURIComponent(id)}${deleteVideos ? "?delete_videos=true" : ""}`),
+    exportProject: (id: string) =>
+      request<VideoProject>("POST", `/api/videos/projects/${encodeURIComponent(id)}/export`),
+    enhancePrompt: (body: {
+      prompt: string;
+      mode?: VideoMode;
+      cameraMotion?: VideoCameraMotion;
+      ratio?: VideoGenRatio;
       duration?: number;
-      fps?: number;
-      assets?: string[];
-      voice?: string;
-      voiceRate?: string;
-      bgm?: Video3DBgm;
-      hud?: boolean;
-      captions?: boolean;
-      folder?: string | null;
-    }) => request<Video3DProject>("POST", "/api/video3d", body),
-    get: (id: string) => request<Video3DProject>("GET", `/api/video3d/${id}`),
-    patch: (
-      id: string,
-      body: Partial<{
-        name: string;
-        idea: string;
-        style: Video3DStyle;
-        aspect: Video3DAspect;
-        duration: number;
-        fps: number;
-        assets: string[];
-        script: Video3DScene[];
-        audioAsset: string | null;
-        voice: string;
-        voiceRate: string;
-        bgm: Video3DBgm;
-        hud: boolean;
-        captions: boolean;
-        folder: string | null;
-      }>,
-    ) => request<Video3DProject>("PATCH", `/api/video3d/${id}`, body),
-    delete: (id: string, deleteVideo = false) =>
-      request<void>("DELETE", `/api/video3d/${id}${deleteVideo ? "?delete_video=true" : ""}`),
-    generateScript: (id: string) => request<Video3DProject>("POST", `/api/video3d/${id}/script`),
-    uploadAudio: (id: string, file: File) => {
-      const form = new FormData();
-      form.append("file", file);
-      return request<Video3DProject>("POST", `/api/video3d/${id}/audio`, form);
+      images?: string[];
+    }) => request<{ prompt: string }>("POST", "/api/videos/enhance-prompt", body),
+    list: (opts?: { projectId?: string; limit?: number }) => {
+      const qs = q({
+        project_id: opts?.projectId,
+        limit: opts?.limit ?? 80,
+      });
+      return request<VideoJob[]>("GET", `/api/videos?${qs}`);
     },
-    generateScene: (id: string) => request<Video3DProject>("POST", `/api/video3d/${id}/generate`),
-    generateSceneImage: (
-      id: string,
-      sceneIndex: number,
-      body: { prompt?: string; assetId?: string; size?: Size; quality?: Quality },
-    ) => request<Video3DProject>("POST", `/api/video3d/${id}/scenes/${sceneIndex}/image`, body),
-    generateAllSceneImages: (
-      id: string,
-      body?: { onlyMissing?: boolean; size?: Size; quality?: Quality },
-    ) => request<Video3DProject>("POST", `/api/video3d/${id}/scene-images`, body ?? {}),
-    render: (id: string) => request<Video3DProject>("POST", `/api/video3d/${id}/render`),
+    get: (id: string, refresh = false) =>
+      request<VideoJob>("GET", `/api/videos/${encodeURIComponent(id)}${refresh ? "?refresh=true" : ""}`),
+    generate: (body: {
+      prompt: string;
+      mode?: VideoMode;
+      cameraMotion?: VideoCameraMotion;
+      duration?: number;
+      ratio?: VideoGenRatio;
+      model?: string;
+      images?: string[];
+      projectId?: string | null;
+      sourceJobId?: string | null;
+      folder?: string | null;
+    }) => request<VideoJob>("POST", "/api/videos/generate", body),
+    patch: (id: string, body: { favorite?: boolean; projectId?: string | null }) =>
+      request<VideoJob>("PATCH", `/api/videos/${encodeURIComponent(id)}`, body),
+    extractFrame: (id: string, position: "last" | "first" = "last") =>
+      request<Asset>("POST", `/api/videos/${encodeURIComponent(id)}/extract-frame`, { position }),
+    poll: (id: string) => request<VideoJob>("POST", `/api/videos/${encodeURIComponent(id)}/poll`),
+    cancel: (id: string) => request<VideoJob>("POST", `/api/videos/${encodeURIComponent(id)}/cancel`),
+    delete: (id: string, deleteVideo = false) =>
+      request<void>("DELETE", `/api/videos/${encodeURIComponent(id)}${deleteVideo ? "?delete_video=true" : ""}`),
   },
 };
 

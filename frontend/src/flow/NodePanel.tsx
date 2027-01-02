@@ -1,15 +1,47 @@
 // Settings for the selected node: the same prompt box, options and folder picker as Create.
 import { useRef, useState } from "react";
 import type { Edge } from "@xyflow/react";
-import { Brush, Clapperboard, Copy, GripVertical, Image as ImageIcon, ImagePlus, MessageSquareText, Package, Scissors, Sparkles, Trash2, UserRound, X } from "lucide-react";
-import type { Asset, GenerateSettings, NodeState, RemoveBackgroundNodeData, Video3DAspect, Video3DBgm, Video3DStyle } from "../lib/api";
+import {
+  Brush,
+  Camera,
+  Clapperboard,
+  Copy,
+  Crop,
+  FileText,
+  Film,
+  GripVertical,
+  Image as ImageIcon,
+  ImagePlus,
+  MessageSquareText,
+  Package,
+  RotateCw,
+  Scissors,
+  Sparkles,
+  Trash2,
+  Type,
+  UserRound,
+  X,
+} from "lucide-react";
+import type {
+  Asset,
+  BannerPosition,
+  BannerTheme,
+  GenerateSettings,
+  NodeState,
+  RemoveBackgroundNodeData,
+  SocialCopyPlatform,
+  SocialCopyResult,
+  SocialCopyTone,
+  VideoAspect,
+  VideoMode,
+} from "../lib/api";
 import { isMac, shortcut } from "../lib/keys";
 import { ImproveButton, PromptBox } from "../components/composer/PromptBox";
 import { OptionsBar } from "../components/composer/OptionsBar";
 import { MarkArea } from "../components/composer/MarkArea";
 import { uploadImages } from "../components/composer/ImageStrip";
 import { FolderPicker } from "../components/folders/FolderPicker";
-import { Button, IconButton, Segmented, Spinner, Switch, cx, textareaClass, toast } from "../components/ui";
+import { Button, IconButton, Segmented, Spinner, Switch, cx, inputClass, textareaClass, toast } from "../components/ui";
 import { rememberAsset, useAsset } from "./assets";
 import {
   DEFAULT_PROMPT_FORMAT,
@@ -18,13 +50,18 @@ import {
   inheritedRefIds,
   nodeTitle,
   sourceAssetCount,
+  type BannerOverlayFlowNode,
+  type ExtractFrameFlowNode,
   type FlowNode,
   type GenerateFlowNode,
   type ImageFlowNode,
   type KolFlowNode,
   type ProductFlowNode,
   type PromptPlanFlowNode,
-  type Video3DFlowNode,
+  type ResizeCropFlowNode,
+  type SocialCopyFlowNode,
+  type StitchVideoFlowNode,
+  type VideoFlowNode,
 } from "./graph";
 import s from "./flow.module.css";
 
@@ -42,11 +79,16 @@ interface Props {
   /** A mask made on an image node: add it as a new image wired to the same targets. */
   onMask: (imageNodeId: string, mask: Asset) => void;
   onPromptPlanCountChange?: (id: string, count: number) => void;
+  onRerunFromNode?: (id: string) => void;
+  canRerunFromNode?: boolean;
   onRun: () => void;
 }
 
+const ALL_RATIOS: VideoAspect[] = ["9:16", "3:4", "4:5", "1:1", "4:3", "16:9"];
+
 export function NodePanel(props: Props) {
-  const { node, nodes, onClose, onDelete, onDuplicate } = props;
+  const { node, nodes, onClose, onDelete, onDuplicate, onRerunFromNode, canRerunFromNode } = props;
+  const isSource = node.type === "image" || node.type === "kol" || node.type === "product" || node.type === "note";
   const icon =
     node.type === "image" ? (
       <ImageIcon size={17} />
@@ -58,39 +100,54 @@ export function NodePanel(props: Props) {
       <Sparkles size={17} />
     ) : node.type === "promptPlan" ? (
       <MessageSquareText size={17} />
-    ) : node.type === "video3d" ? (
+    ) : node.type === "video" ? (
       <Clapperboard size={17} />
+    ) : node.type === "extractFrame" ? (
+      <Camera size={17} />
+    ) : node.type === "stitchVideo" ? (
+      <Film size={17} />
+    ) : node.type === "bannerOverlay" ? (
+      <Type size={17} />
+    ) : node.type === "resizeCrop" ? (
+      <Crop size={17} />
+    ) : node.type === "socialCopy" ? (
+      <FileText size={17} />
     ) : (
       <Scissors size={17} />
     );
   return (
-    <aside className={s.panel} aria-label="Node settings">
+    <aside className={s.panel} aria-label="Cấu hình bước">
       <div className={s.panelHeader}>
         {icon}
         <div className={s.panelTitle}>{nodeTitle(node, nodes)}</div>
-        <IconButton label="Close (Esc)" onClick={onClose}>
+        <IconButton label="Đóng (Esc)" onClick={onClose}>
           <X size={18} />
         </IconButton>
       </div>
       <div className={s.panelBody}>
         {node.type === "generate" && <GenerateSettingsPanel {...props} node={node} />}
         {node.type === "promptPlan" && <PromptPlanSettingsPanel {...props} node={node} />}
-        {node.type === "video3d" && <Video3DSettingsPanel {...props} node={node} />}
+        {node.type === "video" && <VideoSettingsPanel {...props} node={node} />}
+        {node.type === "extractFrame" && <ExtractFrameSettingsPanel {...props} node={node} />}
+        {node.type === "stitchVideo" && <StitchVideoSettingsPanel {...props} node={node} />}
+        {node.type === "bannerOverlay" && <BannerOverlaySettingsPanel {...props} node={node} />}
+        {node.type === "resizeCrop" && <ResizeCropSettingsPanel {...props} node={node} />}
+        {node.type === "socialCopy" && <SocialCopySettingsPanel {...props} node={node} />}
         {node.type === "kol" && <MultiRefSettingsPanel node={node} maxCount={MAX_KOL_ASSETS} roleLabel="KOL" onChange={props.onChange} />}
-        {node.type === "product" && <MultiRefSettingsPanel node={node} maxCount={MAX_PRODUCT_ASSETS} roleLabel="Product" onChange={props.onChange} />}
+        {node.type === "product" && <MultiRefSettingsPanel node={node} maxCount={MAX_PRODUCT_ASSETS} roleLabel="Sản phẩm" onChange={props.onChange} />}
         {node.type === "image" && <ImageSettingsPanel {...props} node={node} />}
         {node.type === "removeBackground" && (
           <>
-            <p className={s.muted}>Cuts the main subject out of its input and saves it as a transparent PNG. Connect one image or result into it.</p>
+            <p className={s.muted}>Tách chủ thể ra khỏi nền và lưu thành PNG trong suốt. Nối 1 ảnh vào bước này.</p>
             <div className={s.section}>
               <Segmented
-                label="Quality"
+                label="Chất lượng"
                 value={(node.data as RemoveBackgroundNodeData).quality ?? "standard"}
                 onChange={(quality) => props.onChange(node.id, { quality })}
                 options={[
-                  { value: "fast", label: "Fast", title: "Low quality / faster" },
-                  { value: "standard", label: "Standard", title: "Balanced quality" },
-                  { value: "best", label: "Best", title: "High quality" },
+                  { value: "fast", label: "Nhanh" },
+                  { value: "standard", label: "Chuẩn" },
+                  { value: "best", label: "Cao" },
                 ]}
               />
             </div>
@@ -99,116 +156,408 @@ export function NodePanel(props: Props) {
         )}
       </div>
       <div className={s.panelFooter}>
-        <Button size="sm" icon={<Copy size={15} />} onClick={onDuplicate} title={`Duplicate (${shortcut("D")})`}>
-          Duplicate
+        {!isSource && canRerunFromNode && onRerunFromNode && (
+          <Button
+            size="sm"
+            variant="primary"
+            icon={<RotateCw size={14} />}
+            title="Chạy lại từ bước này trở đi và giữ nguyên kết quả các bước trước"
+            onClick={() => onRerunFromNode(node.id)}
+          >
+            Chạy từ đây
+          </Button>
+        )}
+        <Button size="sm" icon={<Copy size={15} />} onClick={onDuplicate} title={`Nhân bản (${shortcut("D")})`}>
+          Nhân bản
         </Button>
         <span className={s.grow} />
-        <Button size="sm" variant="ghost" icon={<Trash2 size={15} />} onClick={() => onDelete(node.id)} title={`Delete (${isMac ? "⌫" : "Del"})`}>
-          Delete
+        <Button size="sm" variant="ghost" icon={<Trash2 size={15} />} onClick={() => onDelete(node.id)} title={`Xóa (${isMac ? "⌫" : "Del"})`}>
+          Xóa
         </Button>
       </div>
     </aside>
   );
 }
 
-// ---------- 3D Video ----------
-function Video3DSettingsPanel({ node, onChange, workflowFolder }: Props & { node: Video3DFlowNode }) {
+// ---------- AI Video (Google Flow API) ----------
+function VideoSettingsPanel({ node, onChange, workflowFolder }: Props & { node: VideoFlowNode }) {
   const data = node.data;
   return (
     <>
-      <p className={s.muted}>
-        Creates a hand-drawn Stickman Whiteboard explainer with sequential pen strokes, marker highlights, voiceover, SFX, and MP4 export.
-      </p>
+      <p className={s.muted}>Tạo video AI qua cổng API Video đã cấu hình và lưu MP4 vào thư mục đầu ra.</p>
       <div className={s.section}>
-        <label className={s.label}>Video topic / idea</label>
+        <label className={s.label}>Mô tả chuyển động</label>
         <textarea
           className={textareaClass}
           rows={4}
-          placeholder="Describe the topic to explain on the whiteboard…"
+          placeholder="Mô tả chủ thể, chuyển động, ánh sáng và góc máy…"
           value={data.prompt ?? ""}
           onChange={(e) => onChange(node.id, { prompt: e.target.value }, "prompt")}
         />
       </div>
       <div className={s.section}>
-        <Segmented<Video3DBgm>
-          label="Music"
-          value={data.bgm ?? "upbeat"}
-          onChange={(bgm) => onChange(node.id, { bgm })}
+        <Segmented<VideoMode>
+          label="Chế độ"
+          value={data.mode ?? "frames"}
+          onChange={(mode) => onChange(node.id, { mode })}
           options={[
-            { value: "upbeat", label: "Upbeat" },
-            { value: "ambient", label: "Ambient" },
-            { value: "none", label: "Off" },
+            { value: "text", label: "Văn bản" },
+            { value: "frames", label: "Ảnh đầu–cuối" },
+            { value: "ingredients", label: "Tham chiếu" },
           ]}
         />
       </div>
       <div className={s.section}>
-        <Switch
-          checked={data.hud ?? true}
-          onChange={(hud) => onChange(node.id, { hud })}
-          label="Captions HUD"
-        />
-      </div>
-      <div className={s.section}>
-        <Segmented<Video3DStyle>
-          label="Chế độ video"
-          value={data.style === "photo_motion" ? "photo_motion" : "editorial"}
-          onChange={(style) => onChange(node.id, { style })}
-          options={[
-            { value: "photo_motion", label: "Ảnh → Motion" },
-            { value: "editorial", label: "3D Explainer" },
-          ]}
-        />
-      </div>
-      <div className={s.section}>
-        <Segmented<Video3DAspect>
-          label="Aspect"
+        <Segmented<VideoAspect>
+          label="Tỷ lệ"
           value={data.aspect ?? "9:16"}
           onChange={(aspect) => onChange(node.id, { aspect })}
-          options={[
-            { value: "9:16", label: "9:16" },
-            { value: "3:4", label: "3:4" },
-            { value: "4:5", label: "4:5" },
-            { value: "1:1", label: "1:1" },
-            { value: "4:3", label: "4:3" },
-            { value: "16:9", label: "16:9" },
-          ]}
+          options={ALL_RATIOS.map((r) => ({ value: r, label: r }))}
         />
       </div>
       <div className={s.section}>
         <Segmented<string>
-          label="Duration"
+          label="Thời lượng"
           value={String(data.duration ?? 8)}
           onChange={(duration) => onChange(node.id, { duration: Number(duration) })}
           options={[
-            { value: "4", label: "4s" },
+            { value: "5", label: "5s" },
             { value: "8", label: "8s" },
-            { value: "12", label: "12s" },
-            { value: "15", label: "15s" },
+            { value: "10", label: "10s" },
           ]}
         />
       </div>
       <div className={s.section}>
-        <Segmented<string>
-          label="FPS"
-          value={String(data.fps ?? 24)}
-          onChange={(fps) => onChange(node.id, { fps: Number(fps) })}
-          options={[
-            { value: "24", label: "24" },
-            { value: "30", label: "30" },
-          ]}
+        <label className={s.label}>Đổi model riêng (tùy chọn)</label>
+        <input
+          className={inputClass}
+          type="text"
+          placeholder="Mặc định từ API Video"
+          value={data.model ?? ""}
+          onChange={(e) => onChange(node.id, { model: e.target.value }, "model")}
         />
       </div>
       <div className={s.section}>
-        <Switch
-          checked={data.captions ?? true}
-          onChange={(captions) => onChange(node.id, { captions })}
-          label="Burn captions (.srt)"
-        />
-      </div>
-      <div className={s.section}>
-        <label className={s.label}>Output folder</label>
+        <label className={s.label}>Thư mục lưu</label>
         <FolderPicker value={data.folder ?? workflowFolder} onChange={(folder) => onChange(node.id, { folder })} />
       </div>
+    </>
+  );
+}
+
+// ---------- Extract Frame ----------
+function ExtractFrameSettingsPanel({ node, onChange, ...rest }: Props & { node: ExtractFrameFlowNode }) {
+  return (
+    <>
+      <p className={s.muted}>Trích 1 ảnh PNG sắc nét bằng FFmpeg từ video đầu vào để nối tiếp sang cảnh quay kế tiếp.</p>
+      <div className={s.section}>
+        <div className={s.sectionLabel}>Khung hình cần lấy</div>
+        <Segmented<"first" | "last">
+          label="Vị trí khung hình"
+          value={node.data.position ?? "last"}
+          onChange={(position) => onChange(node.id, { position })}
+          options={[
+            { value: "last", label: "Khung cuối" },
+            { value: "first", label: "Khung đầu" },
+          ]}
+        />
+      </div>
+      <FolderSection node={node} onChange={onChange} {...rest} />
+    </>
+  );
+}
+
+// ---------- Stitch Video ----------
+function StitchVideoSettingsPanel({ node, nodes, onChange, ...rest }: Props & { node: StitchVideoFlowNode }) {
+  const data = node.data;
+  const move = (idx: number, delta: -1 | 1) => {
+    const next = [...(data.inputs ?? [])];
+    const target = idx + delta;
+    if (target < 0 || target >= next.length) return;
+    [next[idx], next[target]] = [next[target], next[idx]];
+    onChange(node.id, { inputs: next });
+  };
+  return (
+    <>
+      <p className={s.muted}>Tự chuẩn hóa độ phân giải, âm thanh và ghép nhiều video MP4 thành 1 video hoàn chỉnh bằng FFmpeg.</p>
+      <div className={s.section}>
+        <div className={s.sectionLabel}>Tỷ lệ video xuất</div>
+        <Segmented<VideoAspect>
+          label="Tỷ lệ xuất"
+          value={data.ratio ?? "9:16"}
+          onChange={(ratio) => onChange(node.id, { ratio })}
+          options={ALL_RATIOS.map((r) => ({ value: r, label: r }))}
+        />
+      </div>
+      <div className={s.section}>
+        <div className={s.sectionLabel}>Tốc độ khung hình</div>
+        <Segmented<string>
+          label="FPS"
+          value={String(data.fps ?? 30)}
+          onChange={(v) => onChange(node.id, { fps: Number(v) === 24 ? 24 : 30 })}
+          options={[
+            { value: "24", label: "24 fps" },
+            { value: "30", label: "30 fps" },
+          ]}
+        />
+      </div>
+      {data.inputs?.length > 0 && (
+        <div className={s.section}>
+          <div className={s.sectionLabel}>Thứ tự cảnh ghép ({data.inputs.length})</div>
+          <div className={s.inputs}>
+            {data.inputs.map((sid, idx) => {
+              const src = nodes.find((n) => n.id === sid);
+              if (!src) return null;
+              return (
+                <div key={sid} className={s.inputRow}>
+                  <span className={s.chip}>{idx + 1}</span>
+                  <div className={s.inputText}>
+                    <div className={s.inputName}>{nodeTitle(src, nodes)}</div>
+                  </div>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <Button size="sm" variant="ghost" disabled={idx === 0} onClick={() => move(idx, -1)}>
+                      ↑
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={idx === data.inputs.length - 1} onClick={() => move(idx, 1)}>
+                      ↓
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      <FolderSection node={node} nodes={nodes} onChange={onChange} {...rest} />
+    </>
+  );
+}
+
+// ---------- Banner Overlay ----------
+function BannerOverlaySettingsPanel({ node, onChange, ...rest }: Props & { node: BannerOverlayFlowNode }) {
+  const data = node.data;
+  return (
+    <>
+      <p className={s.muted}>
+        Chèn tiêu đề tiếng Việt, nhãn khuyến mãi, nút kêu gọi và logo lên ảnh (không tốn thêm API). Nối ảnh thứ 2 làm logo PNG tùy chọn.
+      </p>
+      <div className={s.section}>
+        <label className={s.label}>Tiêu đề chính</label>
+        <input
+          className={inputClass}
+          type="text"
+          placeholder="VD: Ưu đãi ra mắt hôm nay"
+          value={data.headline ?? ""}
+          onChange={(e) => onChange(node.id, { headline: e.target.value }, "headline")}
+        />
+      </div>
+      <div className={s.section}>
+        <label className={s.label}>Mô tả phụ</label>
+        <input
+          className={inputClass}
+          type="text"
+          placeholder="VD: Chính hãng · Giao nhanh toàn quốc"
+          value={data.subtext ?? ""}
+          onChange={(e) => onChange(node.id, { subtext: e.target.value }, "subtext")}
+        />
+      </div>
+      <div className={s.section}>
+        <label className={s.label}>Nhãn nổi bật</label>
+        <input
+          className={inputClass}
+          type="text"
+          placeholder="VD: GIẢM 30% · 299K"
+          value={data.badge ?? ""}
+          onChange={(e) => onChange(node.id, { badge: e.target.value }, "badge")}
+        />
+      </div>
+      <div className={s.section}>
+        <label className={s.label}>Nút kêu gọi (CTA)</label>
+        <input
+          className={inputClass}
+          type="text"
+          placeholder="VD: MUA NGAY"
+          value={data.cta ?? ""}
+          onChange={(e) => onChange(node.id, { cta: e.target.value }, "cta")}
+        />
+      </div>
+      <div className={s.section}>
+        <label className={s.label}>Thương hiệu / Watermark</label>
+        <input
+          className={inputClass}
+          type="text"
+          placeholder="VD: @wiseai.vn"
+          value={data.brand ?? ""}
+          onChange={(e) => onChange(node.id, { brand: e.target.value }, "brand")}
+        />
+      </div>
+      <div className={s.section}>
+        <div className={s.sectionLabel}>Vị trí đặt chữ</div>
+        <Segmented<BannerPosition>
+          label="Vị trí chữ"
+          value={data.position ?? "bottom"}
+          onChange={(position) => onChange(node.id, { position })}
+          options={[
+            { value: "bottom", label: "Dưới" },
+            { value: "center", label: "Giữa" },
+            { value: "top", label: "Trên" },
+          ]}
+        />
+      </div>
+      <div className={s.section}>
+        <div className={s.sectionLabel}>Phong cách màu</div>
+        <Segmented<BannerTheme>
+          label="Phong cách"
+          value={data.theme ?? "dark"}
+          onChange={(theme) => onChange(node.id, { theme })}
+          options={[
+            { value: "dark", label: "Tối" },
+            { value: "light", label: "Sáng" },
+            { value: "promo", label: "Sale" },
+            { value: "luxury", label: "Sang" },
+          ]}
+        />
+      </div>
+      <FolderSection node={node} onChange={onChange} {...rest} />
+    </>
+  );
+}
+
+// ---------- Resize / Smart Crop ----------
+function ResizeCropSettingsPanel({ node, onChange, ...rest }: Props & { node: ResizeCropFlowNode }) {
+  const ratios = Array.isArray(node.data.ratios) ? node.data.ratios : ["1:1"];
+  const toggleRatio = (ratio: VideoAspect) => {
+    const exists = ratios.includes(ratio);
+    if (exists && ratios.length === 1) return;
+    const next = exists ? ratios.filter((r) => r !== ratio) : [...ratios, ratio].slice(0, 6);
+    onChange(node.id, { ratios: next });
+  };
+  return (
+    <>
+      <p className={s.muted}>Xuất đồng loạt 1 ảnh sang tối đa 6 kích thước chuẩn mạng xã hội và sàn TMĐT bằng Pillow.</p>
+      <div className={s.section}>
+        <div className={s.sectionLabel}>Chọn tỷ lệ cần xuất ({ratios.length})</div>
+        <div className={s.ratioChipGrid}>
+          {ALL_RATIOS.map((r) => {
+            const active = ratios.includes(r);
+            return (
+              <button
+                key={r}
+                type="button"
+                className={cx(s.ratioToggleBtn, active && s.ratioToggleBtnOn)}
+                onClick={() => toggleRatio(r)}
+              >
+                {r}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className={s.section}>
+        <div className={s.sectionLabel}>Kiểu căn khung</div>
+        <Segmented<"cover" | "contain">
+          label="Kiểu cắt"
+          value={node.data.fit ?? "cover"}
+          onChange={(fit) => onChange(node.id, { fit })}
+          options={[
+            { value: "cover", label: "Cắt đầy khung" },
+            { value: "contain", label: "Giữ nguyên + nền mờ" },
+          ]}
+        />
+      </div>
+      <FolderSection node={node} onChange={onChange} {...rest} />
+    </>
+  );
+}
+
+// ---------- Social Copy ----------
+function SocialCopySettingsPanel({ node, states, onChange }: Props & { node: SocialCopyFlowNode }) {
+  const data = node.data;
+  let parsed: SocialCopyResult | null = null;
+  const rawResult = states?.[node.id]?.result;
+  if (rawResult) {
+    try {
+      parsed = JSON.parse(rawResult) as SocialCopyResult;
+    } catch {
+      parsed = null;
+    }
+  }
+  const fullText = parsed
+    ? [
+        parsed.hooks?.length ? `Hook gợi ý:\n${parsed.hooks.map((h, i) => `${i + 1}. ${h}`).join("\n")}` : "",
+        parsed.caption,
+        parsed.cta,
+        (parsed.hashtags ?? []).join(" "),
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+    : "";
+  return (
+    <>
+      <p className={s.muted}>Dùng LLM đọc ảnh/ghi chú sản phẩm để viết hook mở đầu, caption, CTA và hashtag sẵn sàng đăng.</p>
+      <div className={s.section}>
+        <div className={s.sectionLabel}>Nền tảng</div>
+        <Segmented<SocialCopyPlatform>
+          label="Nền tảng"
+          value={data.platform ?? "tiktok"}
+          onChange={(platform) => onChange(node.id, { platform })}
+          options={[
+            { value: "tiktok", label: "TikTok" },
+            { value: "facebook", label: "FB" },
+            { value: "instagram", label: "IG" },
+            { value: "threads", label: "Threads" },
+            { value: "shopee", label: "Shopee" },
+          ]}
+        />
+      </div>
+      <div className={s.section}>
+        <div className={s.sectionLabel}>Giọng văn</div>
+        <Segmented<SocialCopyTone>
+          label="Giọng văn"
+          value={data.tone ?? "sales"}
+          onChange={(tone) => onChange(node.id, { tone })}
+          options={[
+            { value: "sales", label: "Bán hàng" },
+            { value: "luxury", label: "Sang" },
+            { value: "story", label: "Kể chuyện" },
+            { value: "casual", label: "Trẻ" },
+          ]}
+        />
+      </div>
+      <div className={s.section}>
+        <label className={s.label}>Ghi chú / ưu đãi cần nhấn mạnh</label>
+        <textarea
+          className={textareaClass}
+          rows={4}
+          placeholder="VD: Freeship đơn từ 199k, phù hợp da nhạy cảm, nhấn mạnh công dụng sau 7 ngày…"
+          value={data.brief ?? ""}
+          onChange={(e) => onChange(node.id, { brief: e.target.value }, "brief")}
+        />
+      </div>
+      {parsed && (
+        <div className={s.section}>
+          <div className={s.sectionLabel}>
+            Kết quả gần nhất
+            <Button size="sm" variant="ghost" icon={<Copy size={13} />} onClick={() => navigator.clipboard?.writeText(fullText).then(() => toast("Đã sao chép toàn bộ"))}>
+              Chép hết
+            </Button>
+          </div>
+          <div className={s.planResultItem}>
+            {parsed.hooks?.length > 0 && (
+              <div className={s.copyHooks}>
+                {parsed.hooks.map((h, i) => (
+                  <div key={i} className={s.copyHookLine}>
+                    <strong>Hook {i + 1}:</strong> {h}
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className={s.planResultText}>{parsed.caption}</p>
+            {parsed.cta && <p className={s.planResultText}><strong>CTA:</strong> {parsed.cta}</p>}
+            {parsed.hashtags?.length > 0 && <p className={s.muted}>{parsed.hashtags.join(" ")}</p>}
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -261,7 +610,7 @@ function GenerateSettingsPanel({ node, nodes, edges, states, onChange, onRun, ..
       {inheritedIds.length > 0 && (
         <div className={s.section}>
           <div className={s.sectionLabel}>
-            Inherited from Prompt
+            Tự nhận từ bước Prompt
             <span className={s.sectionHint}>Auto-forwarded</span>
           </div>
           <div className={s.inputs}>
@@ -293,7 +642,7 @@ function GenerateSettingsPanel({ node, nodes, edges, states, onChange, onRun, ..
         ) : (
           <p className={s.muted}>
             {inheritedIds.length > 0
-              ? "No extra references needed — KOL and Product photos connected to Prompt are automatically passed here."
+              ? "Không cần thêm ảnh — ảnh KOL và Sản phẩm nối vào bước Prompt sẽ tự truyền sang."
               : "Connect images into this node to edit or combine them — or leave it empty to create from the prompt alone."}
           </p>
         )}
@@ -737,19 +1086,19 @@ function ImageSettingsPanel({ node, onChange, onMask }: Props & { node: ImageFlo
 
 // ---------- Save folder ----------
 function FolderSection({ node, workflowFolder, onChange }: Props) {
-  if (node.type === "image" || node.type === "kol" || node.type === "product" || node.type === "note" || node.type === "promptPlan") return null;
+  if (node.type === "image" || node.type === "kol" || node.type === "product" || node.type === "note" || node.type === "promptPlan" || node.type === "socialCopy") return null;
   const own = node.data.folder;
   return (
     <div className={s.section}>
       <div className={s.sectionLabel}>
-        Save to
-        <span className={s.sectionHint}>{own ? "Only this node" : "Same as the workflow"}</span>
+        Lưu vào
+        <span className={s.sectionHint}>{own ? "Chỉ bước này" : "Theo quy trình"}</span>
       </div>
       <div className={s.folderRow}>
         <FolderPicker value={own ?? workflowFolder} onChange={(path) => onChange(node.id, { folder: path === workflowFolder ? null : path })} />
         {own && (
           <button type="button" className={s.linkButton} onClick={() => onChange(node.id, { folder: null })}>
-            Use the workflow's folder
+            Dùng thư mục chung
           </button>
         )}
       </div>

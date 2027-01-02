@@ -58,16 +58,12 @@ class LocalOnly:
                 await JSONResponse({"error": problem[1]}, status_code=problem[0])(scope, receive, send)
                 return
 
-            is_scene_preview = scope["path"].startswith("/api/video3d/") and "/scene/" in scope["path"]
-            frame_options = b"SAMEORIGIN" if is_scene_preview else b"DENY"
-            frame_csp = b"frame-ancestors 'self'" if is_scene_preview else b"frame-ancestors 'none'"
-
             async def send_no_framing(message: MutableMapping[str, Any]) -> None:
                 if message["type"] == "http.response.start":
                     message["headers"] = [
                         *message.get("headers", []),
-                        (b"x-frame-options", frame_options),
-                        (b"content-security-policy", frame_csp),
+                        (b"x-frame-options", b"DENY"),
+                        (b"content-security-policy", b"frame-ancestors 'none'"),
                     ]
                 await send(message)
 
@@ -89,7 +85,7 @@ async def lifespan(_: FastAPI):
         db.set_setting("defaultFolder", resolved)
         db.upsert_folder(resolved, config.DEFAULT_FOLDER.name, pinned=True, touch=True)
     executor.recover()
-    db.recover_video3d()
+    db.recover_video_jobs()
     await provider_client.start()
     prompt_hub.start_scheduler()
     try:

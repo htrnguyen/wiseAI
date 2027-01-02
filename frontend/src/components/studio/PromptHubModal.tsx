@@ -1,28 +1,56 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
+  BadgePercent,
   BookmarkPlus,
+  CalendarClock,
+  Camera,
   Check,
+  Clapperboard,
   Clock,
+  Coffee,
   Copy,
+  Database,
+  Droplets,
   ExternalLink,
   Film,
+  Flame,
+  Heart,
   Image as ImageIcon,
+  Layers,
+  LayoutGrid,
+  Megaphone,
+  Mountain,
+  Music2,
+  Newspaper,
+  Package,
+  PackageOpen,
   Play,
+  Plug,
   Plus,
   RefreshCw,
+  ScrollText,
   Search,
+  Share2,
+  Shirt,
+  ShoppingBag,
   Sparkles,
   Star,
   Trash2,
+  Type,
+  User,
+  Video,
   Wand2,
   Wrench,
+  X,
+  Box,
 } from "lucide-react";
 import {
   api,
   type Aspect,
   type Asset,
   type McpToolInfo,
+  type PromptCollectionCount,
   type PromptSource,
   type PromptSourceKind,
   type PromptSyncSettings,
@@ -38,14 +66,26 @@ type MediaFilter = "all" | "image" | "video";
 
 const TOPIC_LABELS: Record<string, string> = {
   "selfie-vlog-video": "Selfie Vlog",
-  "fashion-closeup-video": "Thời trang & Cận cảnh",
-  "boyfriend-pov-video": "Boyfriend POV",
-  "80s-90s-retro-video": "Retro 80s/90s",
-  "transitions-outfit-change": "Chuyển cảnh & Biến hình",
+  "fashion-closeup-video": "Thời trang",
+  "boyfriend-pov-video": "POV",
+  "80s-90s-retro-video": "Retro",
+  "transitions-outfit-change": "Biến hình",
   "cinematic-story-drama": "Điện ảnh",
   "dance-choreography": "Vũ đạo",
   "ancient-chinese-aesthetics": "Cổ trang",
   "documentary-landscapes": "Cảnh quan",
+};
+
+const TOPIC_ICONS: Record<string, typeof Video> = {
+  "selfie-vlog-video": Video,
+  "fashion-closeup-video": Shirt,
+  "boyfriend-pov-video": Heart,
+  "80s-90s-retro-video": Camera,
+  "transitions-outfit-change": Sparkles,
+  "cinematic-story-drama": Film,
+  "dance-choreography": Music2,
+  "ancient-chinese-aesthetics": ScrollText,
+  "documentary-landscapes": Mountain,
 };
 
 const TOPIC_ORDER = [
@@ -60,14 +100,64 @@ const TOPIC_ORDER = [
   "documentary-landscapes",
 ];
 
-const CATEGORY_PILLS: { value: string; label: string }[] = [
+const COLLECTION_ICONS: Record<string, typeof ShoppingBag> = {
+  affiliate: ShoppingBag,
+  sales: BadgePercent,
+  content: Flame,
+  review: PackageOpen,
+  beauty: Droplets,
+  fashion: Shirt,
+  lifestyle: Coffee,
+};
+
+const COLLECTION_SHORT_LABELS: Record<string, string> = {
+  affiliate: "Affiliate & KOC",
+  sales: "Bán hàng & Ads",
+  content: "Làm Content",
+  review: "Review & Unboxing",
+  beauty: "Mỹ phẩm",
+  fashion: "Thời trang",
+  lifestyle: "Gia dụng & F&B",
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  affiliate: "Affiliate & KOC",
+  sales: "Bán hàng & Ads",
+  content: "Làm Content",
+  review: "Review & Unboxing",
+  product: "Sản phẩm",
+  poster: "Poster",
+  editorial: "Editorial",
+  vlog: "Selfie / Vlog",
+  social: "Social",
+  typography: "Chữ",
+  "3d": "3D",
+  custom: "Của tôi",
+  general: "Chung",
+};
+
+const CATEGORY_PILLS: { value: string; label: string; icon: typeof Package }[] = [
+  { value: "product", label: "Sản phẩm", icon: Package },
+  { value: "poster", label: "Poster", icon: Megaphone },
+  { value: "editorial", label: "Editorial", icon: Newspaper },
+  { value: "social", label: "Social", icon: Share2 },
+  { value: "typography", label: "Chữ", icon: Type },
+  { value: "3d", label: "3D", icon: Box },
+];
+
+const SAVE_CATEGORY_OPTIONS: { value: string; label: string }[] = [
+  { value: "affiliate", label: "Affiliate & KOC" },
+  { value: "sales", label: "Bán hàng & Ads" },
+  { value: "content", label: "Làm Content" },
+  { value: "review", label: "Review & Unboxing" },
+  { value: "custom", label: "Của tôi" },
   { value: "product", label: "Sản phẩm" },
   { value: "poster", label: "Poster" },
   { value: "editorial", label: "Editorial" },
   { value: "social", label: "Social" },
+  { value: "vlog", label: "Selfie / Vlog" },
   { value: "typography", label: "Chữ" },
   { value: "3d", label: "3D" },
-  { value: "custom", label: "Của tôi" },
 ];
 
 const SOURCE_KIND_LABELS: Record<PromptSourceKind, string> = {
@@ -76,6 +166,7 @@ const SOURCE_KIND_LABELS: Record<PromptSourceKind, string> = {
   huggingface: "Hugging Face Dataset",
   custom_json: "Raw JSON URL",
   civitai: "Civitai API",
+  prompthub_public: "PromptHub.xin Public Gallery API",
   mcp: "MCP Server HTTP",
 };
 
@@ -132,6 +223,7 @@ export function PromptHubModal({
   const [items, setItems] = useState<PromptTemplate[]>([]);
   const [sources, setSources] = useState<PromptSource[]>([]);
   const [topics, setTopics] = useState<PromptTopicCount[]>([]);
+  const [collections, setCollections] = useState<PromptCollectionCount[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [visualTotal, setVisualTotal] = useState(0);
   const [syncSettings, setSyncSettings] = useState<PromptSyncSettings>({
@@ -144,7 +236,7 @@ export function PromptHubModal({
 
   const [query, setQuery] = useState("");
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>(defaultMediaType);
-  const [activePill, setActivePill] = useState<string>("all"); // "all" | "fav" | "topic:<slug>" | "cat:<cat>"
+  const [activePill, setActivePill] = useState<string>("all"); // "all" | "fav" | "col:<key>" | "topic:<slug>" | "cat:<cat>"
   const [sourceFilter, setSourceFilter] = useState("");
   const [onlyWithImage, setOnlyWithImage] = useState(false);
 
@@ -161,7 +253,8 @@ export function PromptHubModal({
   const [newOpen, setNewOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
-  const [newCategory, setNewCategory] = useState("custom");
+  const [newCategory, setNewCategory] = useState("affiliate");
+  const [newMediaType, setNewMediaType] = useState<"image" | "video">(defaultMediaType === "video" ? "video" : "image");
   const [newAspect, setNewAspect] = useState<Aspect>("auto");
   const [newPreviewUrl, setNewPreviewUrl] = useState("");
   const [savingNew, setSavingNew] = useState(false);
@@ -188,6 +281,7 @@ export function PromptHubModal({
   useEffect(() => {
     if (!open) return;
     setMediaFilter(defaultMediaType);
+    setNewMediaType(defaultMediaType === "video" ? "video" : "image");
     setSelected(null);
   }, [open, defaultMediaType]);
 
@@ -217,12 +311,14 @@ export function PromptHubModal({
   const loadTemplates = useCallback(async () => {
     setLoading(true);
     try {
+      const collection = activePill.startsWith("col:") ? activePill.slice(4) : undefined;
       const topic = activePill.startsWith("topic:") ? activePill.slice(6) : undefined;
       const category = activePill.startsWith("cat:") ? activePill.slice(4) : undefined;
       const res = await api.prompts.list({
         q: query.trim() || undefined,
         category,
         topic,
+        collection,
         mediaType: mediaFilter === "all" ? undefined : mediaFilter,
         sourceId: sourceFilter || undefined,
         favorite: activePill === "fav",
@@ -231,6 +327,7 @@ export function PromptHubModal({
       });
       setItems(res.items);
       setTopics(res.topics);
+      setCollections(res.collections ?? []);
       setTotalCount(res.total);
       setVisualTotal(res.visualTotal);
       if (res.sync) setSyncSettings(res.sync);
@@ -305,6 +402,7 @@ export function PromptHubModal({
         title: newTitle.trim(),
         prompt: newPrompt.trim(),
         category: newCategory,
+        mediaType: newMediaType,
         aspect: newAspect,
         previewUrl: newPreviewUrl.trim(),
         favorite: true,
@@ -484,7 +582,12 @@ export function PromptHubModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Thư viện mẫu · Ảnh, Video & MCP"
+      title={
+        <span className={s.modalTitleRow}>
+          <Sparkles size={16} aria-hidden="true" />
+          <span>Kho mẫu</span>
+        </span>
+      }
       size="full"
       bodyClassName={s.modalBody}
     >
@@ -500,8 +603,8 @@ export function PromptHubModal({
                 if (next !== "templates") setSelected(null);
               }}
               options={[
-                { value: "templates", label: `Gallery (${totalCount})` },
-                { value: "sources", label: `Nguồn & Lịch (${sources.length})` },
+                { value: "templates", label: `Gallery (${totalCount})`, icon: <LayoutGrid size={13} aria-hidden="true" /> },
+                { value: "sources", label: `Nguồn (${sources.length})`, icon: <Database size={13} aria-hidden="true" /> },
               ]}
             />
             <span className={s.syncMetaChip} title="Thời gian đồng bộ gần nhất">
@@ -518,10 +621,11 @@ export function PromptHubModal({
               disabled={savingSettings}
               aria-pressed={syncSettings.autoSync}
               onClick={() => void handleUpdateSettings({ autoSync: !syncSettings.autoSync })}
-              title="Bật/tắt tự động cập nhật mẫu hàng ngày"
+              title={`Tự động cập nhật mỗi ${syncSettings.intervalHours} giờ`}
             >
               <span className={cx(s.autoDot, syncSettings.autoSync && s.autoDotOn)} aria-hidden="true" />
-              Tự động {syncSettings.intervalHours}h
+              <Clock size={12} aria-hidden="true" />
+              {syncSettings.intervalHours}h
             </button>
             <Button
               size="sm"
@@ -530,25 +634,25 @@ export function PromptHubModal({
               icon={!syncingAll ? <RefreshCw size={13} aria-hidden="true" /> : undefined}
               onClick={() => void handleSyncAll()}
             >
-              {syncingAll ? "Đang cập nhật…" : "Cập nhật ngay"}
+              {syncingAll ? "Đang cập nhật…" : "Cập nhật"}
             </Button>
             {tab === "templates" && !selected ? (
               <Button
                 size="sm"
                 variant="secondary"
-                icon={<BookmarkPlus size={13} aria-hidden="true" />}
+                icon={newOpen ? <X size={13} aria-hidden="true" /> : <BookmarkPlus size={13} aria-hidden="true" />}
                 onClick={() => setNewOpen((v) => !v)}
               >
-                {newOpen ? "Đóng form" : "Lưu mẫu"}
+                {newOpen ? "Đóng" : "Lưu"}
               </Button>
             ) : tab === "sources" ? (
               <Button
                 size="sm"
                 variant="secondary"
-                icon={<Plus size={13} aria-hidden="true" />}
+                icon={addSrcOpen ? <X size={13} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
                 onClick={() => setAddSrcOpen((v) => !v)}
               >
-                {addSrcOpen ? "Đóng form" : "Thêm nguồn"}
+                {addSrcOpen ? "Đóng" : "Thêm"}
               </Button>
             ) : null}
           </div>
@@ -559,7 +663,7 @@ export function PromptHubModal({
           <div className={s.detailView}>
             <div className={s.detailNav}>
               <Button size="sm" variant="ghost" icon={<ArrowLeft size={14} aria-hidden="true" />} onClick={() => setSelected(null)}>
-                Quay lại thư viện
+                Thư viện
               </Button>
               <div className={s.detailNavRight}>
                 <IconButton
@@ -577,7 +681,7 @@ export function PromptHubModal({
                     rel="noreferrer noopener"
                     className={s.extLink}
                   >
-                    Nguồn gốc <ExternalLink size={12} aria-hidden="true" />
+                    Nguồn <ExternalLink size={12} aria-hidden="true" />
                   </a>
                 )}
                 {selected.sourceId !== "builtin" && (
@@ -631,6 +735,15 @@ export function PromptHubModal({
 
               <div className={s.detailPanel}>
                 <h2 className={s.detailTitle}>{selected.title}</h2>
+                {selected.collections && selected.collections.length > 0 && (
+                  <div className={s.tagRow}>
+                    {selected.collections.map((key) => (
+                      <span key={key} className={s.collectionBadge}>
+                        {COLLECTION_SHORT_LABELS[key] ?? key}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {selected.tags.length > 0 && (
                   <div className={s.tagRow}>
                     {selected.tags.map((tag) => (
@@ -662,20 +775,20 @@ export function PromptHubModal({
                 )}
 
                 <div className={s.detailCtas}>
-                  <Button variant="primary" onClick={() => applyAndClose(selected)}>
-                    Dùng raw prompt này
+                  <Button variant="primary" icon={<Check size={14} aria-hidden="true" />} onClick={() => applyAndClose(selected)}>
+                    Dùng prompt
                   </Button>
                   {onSendToVideo && (
                     <Button
                       variant="secondary"
-                      icon={<Film size={14} aria-hidden="true" />}
+                      icon={<Clapperboard size={14} aria-hidden="true" />}
                       onClick={() => {
                         onSendToVideo(selected.prompt, selected.aspect !== "auto" ? selected.aspect : undefined);
                         setSelected(null);
                         onClose();
                       }}
                     >
-                      Mở sang Video →
+                      Sang Video
                     </Button>
                   )}
                 </div>
@@ -701,7 +814,7 @@ export function PromptHubModal({
                       icon={!remixing ? <Sparkles size={13} aria-hidden="true" /> : undefined}
                       onClick={() => void handleRemix(selected)}
                     >
-                      Remix & Dùng
+                      Remix
                     </Button>
                   </div>
                 </div>
@@ -726,12 +839,21 @@ export function PromptHubModal({
                   </Field>
                   <Field label="Danh mục">
                     <select className={inputClass} value={newCategory} onChange={(e) => setNewCategory(e.target.value)}>
-                      {CATEGORY_PILLS.map((c) => (
+                      {SAVE_CATEGORY_OPTIONS.map((c) => (
                         <option key={c.value} value={c.value}>
                           {c.label}
                         </option>
                       ))}
-                      <option value="vlog">Selfie / Vlog</option>
+                    </select>
+                  </Field>
+                  <Field label="Loại">
+                    <select
+                      className={inputClass}
+                      value={newMediaType}
+                      onChange={(e) => setNewMediaType(e.target.value as "image" | "video")}
+                    >
+                      <option value="image">Ảnh</option>
+                      <option value="video">Video</option>
                     </select>
                   </Field>
                   <Field label="Tỷ lệ gợi ý">
@@ -776,7 +898,7 @@ export function PromptHubModal({
                 <Search size={14} className={s.searchIcon} aria-hidden="true" />
                 <input
                   className={cx(inputClass, s.searchInput)}
-                  placeholder="Tìm selfie vlog, skincare, poster, 9:16…"
+                  placeholder="Tìm affiliate, review, bán hàng, tiktok shop, mỹ phẩm, 9:16…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
@@ -787,9 +909,9 @@ export function PromptHubModal({
                 value={mediaFilter}
                 onChange={setMediaFilter}
                 options={[
-                  { value: "all", label: "Tất cả" },
-                  { value: "image", label: "Ảnh" },
-                  { value: "video", label: "Video" },
+                  { value: "all", label: "Tất cả", icon: <Layers size={12} aria-hidden="true" /> },
+                  { value: "image", label: "Ảnh", icon: <ImageIcon size={12} aria-hidden="true" /> },
+                  { value: "video", label: "Video", icon: <Film size={12} aria-hidden="true" /> },
                 ]}
               />
 
@@ -819,15 +941,32 @@ export function PromptHubModal({
               </select>
             </div>
 
-            {/* Topic / Category Pills (MuseAIGen style) */}
-            <div className={s.topicStrip} role="tablist" aria-label="Chủ đề mẫu">
+            {/* Primary Commercial Goal Strip (Affiliate / Bán hàng / Làm Content) */}
+            <div className={s.goalStrip} role="tablist" aria-label="Nhóm mục tiêu">
               <button
                 type="button"
                 className={cx(s.topicPill, activePill === "all" && s.topicPillOn)}
                 onClick={() => setActivePill("all")}
               >
+                <Layers size={11} aria-hidden="true" />
                 Tất cả
               </button>
+              {collections.map((col) => {
+                const key = `col:${col.key}`;
+                const CIcon = COLLECTION_ICONS[col.key] ?? Sparkles;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={cx(s.topicPill, activePill === key && s.topicPillOn)}
+                    onClick={() => setActivePill(key)}
+                  >
+                    <CIcon size={11} aria-hidden="true" />
+                    {COLLECTION_SHORT_LABELS[col.key] ?? col.label}
+                    {col.count > 0 && <span className={s.pillCount}>{col.count}</span>}
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 className={cx(s.topicPill, activePill === "fav" && s.topicPillOn)}
@@ -836,15 +975,30 @@ export function PromptHubModal({
                 <Star size={11} aria-hidden="true" />
                 Yêu thích
               </button>
+              <button
+                type="button"
+                className={cx(s.topicPill, activePill === "cat:custom" && s.topicPillOn)}
+                onClick={() => setActivePill("cat:custom")}
+              >
+                <User size={11} aria-hidden="true" />
+                Của tôi
+              </button>
+            </div>
+
+            {/* Secondary Compact Topic / Design Category Strip */}
+            <div className={s.subTopicStrip} role="tablist" aria-label="Chủ đề và phong cách">
+              <span className={s.subTopicLabel}>Chủ đề:</span>
               {orderedTopics.map((t) => {
                 const key = `topic:${t.slug}`;
+                const TIcon = TOPIC_ICONS[t.slug] ?? Sparkles;
                 return (
                   <button
                     key={key}
                     type="button"
-                    className={cx(s.topicPill, activePill === key && s.topicPillOn)}
+                    className={cx(s.subTopicPill, activePill === key && s.subTopicPillOn)}
                     onClick={() => setActivePill(key)}
                   >
+                    <TIcon size={11} aria-hidden="true" />
                     {TOPIC_LABELS[t.slug] ?? t.slug}
                     <span className={s.pillCount}>{t.count}</span>
                   </button>
@@ -853,13 +1007,15 @@ export function PromptHubModal({
               {orderedTopics.length > 0 && <span className={s.topicDivider} aria-hidden="true" />}
               {CATEGORY_PILLS.map((c) => {
                 const key = `cat:${c.value}`;
+                const CIcon = c.icon;
                 return (
                   <button
                     key={key}
                     type="button"
-                    className={cx(s.topicPill, activePill === key && s.topicPillOn)}
+                    className={cx(s.subTopicPill, activePill === key && s.subTopicPillOn)}
                     onClick={() => setActivePill(key)}
                   >
+                    <CIcon size={11} aria-hidden="true" />
                     {c.label}
                   </button>
                 );
@@ -894,160 +1050,214 @@ export function PromptHubModal({
                   <p>Không tìm thấy mẫu phù hợp. Thử đổi từ khóa hoặc bỏ lọc chủ đề.</p>
                 </div>
               ) : (
-                <>
-                  {visualItems.length > 0 && (
-                    <div className={s.masonry}>
-                      {visualItems.map((tpl) => {
-                        const aspectStyle = ASPECT_CSS[tpl.aspect] ?? "4 / 5";
-                        const isVideo = tpl.mediaType === "video" && Boolean(tpl.mediaUrl);
-                        const isHovering = canHoverVideo && isVideo && hoveredId === tpl.id;
-                        return (
-                          <article
-                            key={tpl.id}
-                            className={s.visualCard}
-                            onMouseEnter={() => isVideo && setHoveredId(tpl.id)}
-                            onMouseLeave={() => setHoveredId((cur) => (cur === tpl.id ? null : cur))}
-                          >
-                            <div className={s.mediaBox} style={{ aspectRatio: aspectStyle }}>
-                              <button
-                                type="button"
-                                className={s.cardHit}
-                                aria-label={`Xem mẫu ${tpl.title}`}
-                                onClick={() => {
-                                  setSelected(tpl);
-                                  setDetailRemixNote("");
-                                }}
-                              >
-                                <img
-                                  src={tpl.previewUrl}
-                                  alt={tpl.title}
-                                  loading="lazy"
-                                  referrerPolicy="no-referrer"
-                                  className={s.cardImg}
-                                  onError={() => setBrokenImages((prev) => ({ ...prev, [tpl.id]: true }))}
-                                />
-                                {isHovering && (
-                                  <video
-                                    src={tpl.mediaUrl}
-                                    poster={tpl.previewUrl}
-                                    autoPlay
-                                    muted
-                                    loop
-                                    playsInline
-                                    className={s.cardVideo}
-                                  />
-                                )}
-                              </button>
+                (() => {
+                  const activeColKey = activePill.startsWith("col:") ? activePill.slice(4) : null;
+                  const curatedFirst = Boolean(activeColKey) && !onlyWithImage && textItems.length > 0;
+                  const activeColLabel = activeColKey ? (COLLECTION_SHORT_LABELS[activeColKey] ?? activeColKey) : "";
 
-                              <div className={s.topBadges}>
-                                <span className={s.badgeDark}>
-                                  {isVideo && <Play size={10} fill="currentColor" aria-hidden="true" />}
-                                  {tpl.modelHint || (isVideo ? "Video" : "Ảnh")}
-                                </span>
-                                {tpl.aspect !== "auto" && <span className={s.badgeDark}>{tpl.aspect}</span>}
+                  const textSectionEl = textItems.length > 0 && (
+                    <div className={cx(s.textSection, curatedFirst && s.textSectionFirst)}>
+                      {(visualItems.length > 0 || curatedFirst) && (
+                        <div className={s.textSectionLabel}>
+                          {curatedFirst
+                            ? `Bộ mẫu chuyên dụng · ${activeColLabel} (${textItems.length})`
+                            : `Mẫu prompt văn bản (${textItems.length})`}
+                        </div>
+                      )}
+                      <div className={s.textGrid}>
+                        {textItems.map((tpl) => {
+                          const isVid = tpl.mediaType === "video";
+                          const catLabel = CATEGORY_LABELS[tpl.category] ?? tpl.category;
+                          return (
+                            <article key={tpl.id} className={s.textCard}>
+                              <div className={s.textCardHead}>
+                                <button
+                                  type="button"
+                                  className={s.textCardTitleBtn}
+                                  onClick={() => {
+                                    setSelected(tpl);
+                                    setDetailRemixNote("");
+                                  }}
+                                >
+                                  <strong title={tpl.title}>{tpl.title}</strong>
+                                  <small className={s.textCardMetaRow}>
+                                    <span className={s.textMetaBadge}>
+                                      {isVid ? <Film size={10} aria-hidden="true" /> : <ImageIcon size={10} aria-hidden="true" />}
+                                      {isVid ? "Video" : "Ảnh"}
+                                    </span>
+                                    <span>
+                                      {catLabel} · {tpl.aspect === "auto" ? "Auto" : tpl.aspect}
+                                    </span>
+                                  </small>
+                                </button>
+                                <button
+                                  type="button"
+                                  className={cx(s.starInline, tpl.favorite && s.starInlineOn)}
+                                  aria-label={tpl.favorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
+                                  onClick={() => void toggleFavorite(tpl)}
+                                >
+                                  <Star size={14} fill={tpl.favorite ? "currentColor" : "none"} aria-hidden="true" />
+                                </button>
                               </div>
-
-                              <button
-                                type="button"
-                                className={cx(s.cardStar, tpl.favorite && s.cardStarOn)}
-                                aria-label={tpl.favorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void toggleFavorite(tpl);
-                                }}
-                              >
-                                <Star size={13} fill={tpl.favorite ? "currentColor" : "none"} aria-hidden="true" />
-                              </button>
-
-                              <div className={s.cardScrim}>
-                                <strong className={s.cardTitle}>{tpl.title}</strong>
-                                <div className={s.cardHoverRow}>
-                                  <button
-                                    type="button"
-                                    className={s.scrimBtnPrimary}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      applyAndClose(tpl);
+                              <p className={s.textPrompt}>{tpl.prompt}</p>
+                              <div className={s.textActions}>
+                                <Button size="sm" variant="primary" onClick={() => applyAndClose(tpl)}>
+                                  Dùng ngay
+                                </Button>
+                                {isVid && onSendToVideo ? (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    icon={<Clapperboard size={12} aria-hidden="true" />}
+                                    onClick={() => {
+                                      onSendToVideo(tpl.prompt, tpl.aspect !== "auto" ? tpl.aspect : undefined);
+                                      setSelected(null);
+                                      onClose();
                                     }}
                                   >
-                                    Dùng ngay
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={s.scrimBtn}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
+                                    Sang Video
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    icon={<Wand2 size={12} aria-hidden="true" />}
+                                    onClick={() => {
                                       setSelected(tpl);
                                       setDetailRemixNote("");
                                     }}
                                   >
-                                    <Wand2 size={11} aria-hidden="true" />
                                     Remix
-                                  </button>
-                                </div>
+                                  </Button>
+                                )}
+                                <IconButton label="Sao chép raw prompt" small onClick={() => void copyPrompt(tpl)}>
+                                  {copiedPromptId === tpl.id ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                                </IconButton>
                               </div>
-                            </div>
-                          </article>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {textItems.length > 0 && (
-                    <div className={s.textSection}>
-                      {visualItems.length > 0 && <div className={s.textSectionLabel}>Mẫu prompt văn bản ({textItems.length})</div>}
-                      <div className={s.textGrid}>
-                        {textItems.map((tpl) => (
-                          <article key={tpl.id} className={s.textCard}>
-                            <div className={s.textCardHead}>
-                              <button
-                                type="button"
-                                className={s.textCardTitleBtn}
-                                onClick={() => {
-                                  setSelected(tpl);
-                                  setDetailRemixNote("");
-                                }}
-                              >
-                                <strong title={tpl.title}>{tpl.title}</strong>
-                                <small>
-                                  {tpl.category} · {tpl.aspect === "auto" ? "Auto" : tpl.aspect} · {tpl.sourceName}
-                                </small>
-                              </button>
-                              <button
-                                type="button"
-                                className={cx(s.starInline, tpl.favorite && s.starInlineOn)}
-                                aria-label={tpl.favorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
-                                onClick={() => void toggleFavorite(tpl)}
-                              >
-                                <Star size={14} fill={tpl.favorite ? "currentColor" : "none"} aria-hidden="true" />
-                              </button>
-                            </div>
-                            <p className={s.textPrompt}>{tpl.prompt}</p>
-                            <div className={s.textActions}>
-                              <Button size="sm" variant="primary" onClick={() => applyAndClose(tpl)}>
-                                Dùng ngay
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                icon={<Wand2 size={12} aria-hidden="true" />}
-                                onClick={() => {
-                                  setSelected(tpl);
-                                  setDetailRemixNote("");
-                                }}
-                              >
-                                Remix
-                              </Button>
-                              <IconButton label="Sao chép raw prompt" small onClick={() => void copyPrompt(tpl)}>
-                                {copiedPromptId === tpl.id ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                              </IconButton>
-                            </div>
-                          </article>
-                        ))}
+                            </article>
+                          );
+                        })}
                       </div>
                     </div>
-                  )}
-                </>
+                  );
+
+                  const visualSectionEl = visualItems.length > 0 && (
+                    <div className={curatedFirst ? s.visualAfterCurated : undefined}>
+                      {curatedFirst && (
+                        <div className={s.textSectionLabel}>
+                          Thư viện có ảnh / video minh họa ({visualItems.length})
+                        </div>
+                      )}
+                      <div className={s.masonry}>
+                        {visualItems.map((tpl) => {
+                          const aspectStyle = ASPECT_CSS[tpl.aspect] ?? "4 / 5";
+                          const isVideo = tpl.mediaType === "video" && Boolean(tpl.mediaUrl);
+                          const isHovering = canHoverVideo && isVideo && hoveredId === tpl.id;
+                          return (
+                            <article
+                              key={tpl.id}
+                              className={s.visualCard}
+                              onMouseEnter={() => isVideo && setHoveredId(tpl.id)}
+                              onMouseLeave={() => setHoveredId((cur) => (cur === tpl.id ? null : cur))}
+                            >
+                              <div className={s.mediaBox} style={{ aspectRatio: aspectStyle }}>
+                                <button
+                                  type="button"
+                                  className={s.cardHit}
+                                  aria-label={`Xem mẫu ${tpl.title}`}
+                                  onClick={() => {
+                                    setSelected(tpl);
+                                    setDetailRemixNote("");
+                                  }}
+                                >
+                                  <img
+                                    src={tpl.previewUrl}
+                                    alt={tpl.title}
+                                    loading="lazy"
+                                    referrerPolicy="no-referrer"
+                                    className={s.cardImg}
+                                    onError={() => setBrokenImages((prev) => ({ ...prev, [tpl.id]: true }))}
+                                  />
+                                  {isHovering && (
+                                    <video
+                                      src={tpl.mediaUrl}
+                                      poster={tpl.previewUrl}
+                                      autoPlay
+                                      muted
+                                      loop
+                                      playsInline
+                                      className={s.cardVideo}
+                                    />
+                                  )}
+                                </button>
+
+                                <div className={s.topBadges}>
+                                  <span className={s.badgeDark}>
+                                    {isVideo && <Play size={10} fill="currentColor" aria-hidden="true" />}
+                                    {tpl.modelHint || (isVideo ? "Video" : "Ảnh")}
+                                  </span>
+                                  {tpl.aspect !== "auto" && <span className={s.badgeDark}>{tpl.aspect}</span>}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  className={cx(s.cardStar, tpl.favorite && s.cardStarOn)}
+                                  aria-label={tpl.favorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void toggleFavorite(tpl);
+                                  }}
+                                >
+                                  <Star size={13} fill={tpl.favorite ? "currentColor" : "none"} aria-hidden="true" />
+                                </button>
+
+                                <div className={s.cardScrim}>
+                                  <strong className={s.cardTitle}>{tpl.title}</strong>
+                                  <div className={s.cardHoverRow}>
+                                    <button
+                                      type="button"
+                                      className={s.scrimBtnPrimary}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        applyAndClose(tpl);
+                                      }}
+                                    >
+                                      Dùng ngay
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={s.scrimBtn}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelected(tpl);
+                                        setDetailRemixNote("");
+                                      }}
+                                    >
+                                      <Wand2 size={11} aria-hidden="true" />
+                                      Remix
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+
+                  return curatedFirst ? (
+                    <>
+                      {textSectionEl}
+                      {visualSectionEl}
+                    </>
+                  ) : (
+                    <>
+                      {visualSectionEl}
+                      {textSectionEl}
+                    </>
+                  );
+                })()
               )}
             </div>
           </div>
@@ -1058,9 +1268,12 @@ export function PromptHubModal({
           <div className={s.sourcesWrap}>
             <div className={s.scheduleCard}>
               <div className={s.scheduleInfo}>
-                <strong>Lịch tự động cập nhật mẫu hàng ngày</strong>
+                <strong className={s.headIconRow}>
+                  <CalendarClock size={15} aria-hidden="true" />
+                  <span>Lịch tự động cập nhật</span>
+                </strong>
                 <small>
-                  WiseAI Studio tự động kéo ảnh &amp; video prompt mới từ các nguồn public (MuseAIGen, GPT-Image-2, AIGC-Hackers, Civitai SFW).
+                  Tự kéo mẫu mới từ MuseAIGen, GPT-Image-2, AIGC-Hackers, Civitai &amp; PromptHub.xin.
                   {syncSettings.lastAutoSyncAt ? ` Lần cuối: ${viTimeAgo(syncSettings.lastAutoSyncAt)}.` : ""}
                 </small>
               </div>
@@ -1090,15 +1303,18 @@ export function PromptHubModal({
                   icon={!syncingAll ? <RefreshCw size={13} aria-hidden="true" /> : undefined}
                   onClick={() => void handleSyncAll()}
                 >
-                  Cập nhật tất cả
+                  Đồng bộ tất cả
                 </Button>
               </div>
             </div>
 
             <div className={s.mcpLocalBox}>
               <div className={s.mcpLocalText}>
-                <strong>WiseAI Local MCP Server</strong>
-                <small>Kết nối Cursor, Claude Desktop hoặc n8n tới WiseAI để tìm mẫu, viết caption và tạo ảnh.</small>
+                <strong className={s.headIconRow}>
+                  <Plug size={15} aria-hidden="true" />
+                  <span>Local MCP Server</span>
+                </strong>
+                <small>Kết nối Cursor, Claude Desktop hoặc n8n tới WiseAI.</small>
               </div>
               <div className={s.mcpEndpointRow}>
                 <code>{localMcpUrl}</code>
@@ -1129,6 +1345,7 @@ export function PromptHubModal({
                       <option value="huggingface">Hugging Face Dataset API</option>
                       <option value="custom_json">Custom JSON Endpoint</option>
                       <option value="civitai">Civitai Images API</option>
+                      <option value="prompthub_public">PromptHub.xin Public Image Gallery</option>
                       <option value="mcp">MCP Server (Streamable HTTP)</option>
                     </select>
                   </Field>
@@ -1150,7 +1367,9 @@ export function PromptHubModal({
                       placeholder={
                         srcKind === "mcp"
                           ? "https://mcp.example.com/mcp"
-                          : "https://raw.githubusercontent.com/user/repo/main/data/prompts.json"
+                          : srcKind === "prompthub_public"
+                            ? "https://prompthub.xin/api/prompts/public"
+                            : "https://raw.githubusercontent.com/user/repo/main/data/prompts.json"
                       }
                       value={srcUrl}
                       onChange={(e) => setSrcUrl(e.target.value)}
@@ -1189,7 +1408,7 @@ export function PromptHubModal({
                 )}
 
                 <div className={s.inlineActions}>
-                  <Button size="sm" variant="primary" loading={addingSrc} onClick={() => void handleAddSource()}>
+                  <Button size="sm" variant="primary" loading={addingSrc} icon={<BookmarkPlus size={13} aria-hidden="true" />} onClick={() => void handleAddSource()}>
                     Lưu nguồn
                   </Button>
                 </div>

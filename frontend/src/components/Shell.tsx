@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { Activity, Check, Clapperboard, Images, Monitor, Moon, Settings2, Sparkles, Sun, Workflow } from "lucide-react";
+import { Activity, Check, Clapperboard, Image as ImageIcon, Images, MessageSquareText, Monitor, Moon, Settings2, Sparkles, Sun, Video, Workflow } from "lucide-react";
 import { api, type Status } from "../lib/api";
 import { useActiveCount, useLive } from "../lib/events";
 import { applyTheme, loadTheme, type Theme } from "../lib/prefs";
@@ -11,7 +11,7 @@ import s from "./Shell.module.css";
 const NAV = [
   { to: "/", label: "Tạo ảnh", icon: Sparkles, end: true },
   { to: "/workflows", label: "Quy trình", icon: Workflow, end: false },
-  { to: "/video3d", label: "Video", icon: Clapperboard, end: false },
+  { to: "/video", label: "Video", icon: Clapperboard, end: false },
   { to: "/activity", label: "Hoạt động", icon: Activity, end: false },
   { to: "/library", label: "Thư viện", icon: Images, end: false },
 ];
@@ -151,7 +151,8 @@ function ProviderIndicator() {
                 }}
               >
                 <span className={s.epLabel}>
-                  <span className={cx(s.dot, info?.endpoints?.llm.configured ?? configured ? s.online : s.offline)} />
+                  <span className={cx(s.dot, info?.endpoints?.llm.configured ?? configured ? s.online : s.offline)} aria-hidden="true" />
+                  <MessageSquareText size={13} aria-hidden="true" />
                   LLM
                 </span>
                 <span className={s.monoVal}>{info?.endpoints?.llm.model ?? info?.textModel}</span>
@@ -165,10 +166,26 @@ function ProviderIndicator() {
                 }}
               >
                 <span className={s.epLabel}>
-                  <span className={cx(s.dot, info?.endpoints?.image.configured ?? configured ? s.online : s.offline)} />
+                  <span className={cx(s.dot, info?.endpoints?.image.configured ?? configured ? s.online : s.offline)} aria-hidden="true" />
+                  <ImageIcon size={13} aria-hidden="true" />
                   Image
                 </span>
                 <span className={s.monoVal}>{info?.endpoints?.image.model ?? info?.imageModel}</span>
+              </button>
+              <button
+                type="button"
+                className={s.modelRow}
+                onClick={() => {
+                  pop.close();
+                  openProviderModal("video");
+                }}
+              >
+                <span className={s.epLabel}>
+                  <span className={cx(s.dot, info?.endpoints?.video?.configured ? s.online : s.offline)} aria-hidden="true" />
+                  <Video size={13} aria-hidden="true" />
+                  Video
+                </span>
+                <span className={s.monoVal}>{info?.endpoints?.video?.model ?? info?.videoModel ?? "Chưa cấu hình"}</span>
               </button>
             </div>
           )}

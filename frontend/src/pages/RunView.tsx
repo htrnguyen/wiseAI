@@ -32,11 +32,11 @@ export function RunView() {
       <div className={s.center}>
         <Empty
           icon={<AlertTriangle size={24} />}
-          title="This run can't be found"
+          title="Không tìm thấy lần chạy này"
           text={error}
           action={
             <Link to="/activity">
-              <Button>Go to Activity</Button>
+              <Button>Về trang Hoạt động</Button>
             </Link>
           }
         />
@@ -254,17 +254,21 @@ function WorkflowRun({ run }: { run: RunDetail }) {
         </div>
       </div>
 
-      <div className={s.strip} aria-label="Results">
-        <span className={s.stripLabel}>{outputs.length ? plural(outputs.length, "result") : active ? "Results appear here" : "No results"}</span>
+      <div className={s.strip} aria-label="Kết quả">
+        <span className={s.stripLabel}>{outputs.length ? `${outputs.length} kết quả` : active ? "Kết quả sẽ hiện tại đây" : "Chưa có kết quả"}</span>
         {outputs.map((o, i) => (
           <button key={o.id} type="button" className={cx(s.stripItem, "checker")} onClick={() => setLightbox({ outputs, index: i })} title={o.name}>
             {/* A result moved or deleted outside this page leaves the list. */}
-            <img src={o.thumb} alt={o.name} onError={() => onRemoved(o.path, true)} />
+            {o.kind === "video" ? (
+              <video src={o.url} muted playsInline preload="metadata" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+            ) : (
+              <img src={o.thumb} alt={o.name} onError={() => onRemoved(o.path, true)} />
+            )}
           </button>
         ))}
       </div>
 
-      <Modal open={promptsOpen} onClose={() => setPromptsOpen(false)} title="Generated Prompts" size="wide">
+      <Modal open={promptsOpen} onClose={() => setPromptsOpen(false)} title="Prompt đã lập kế hoạch" size="wide">
         <div className={s.planResultList}>
           {plannedPrompts.flatMap((group) =>
             group.prompts.map((text, idx) => (

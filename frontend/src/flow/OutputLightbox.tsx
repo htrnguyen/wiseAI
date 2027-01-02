@@ -52,15 +52,15 @@ export function OutputLightbox({ outputs, index, onIndex, onRemoved }: Props) {
       const { id } = await api.trash(output.path);
       onIndex(null);
       onRemoved?.(output.path, true);
-      toast("Deleted", {
+      toast("Đã xóa", {
         action: {
-          label: "Undo",
+          label: "Hoàn tác",
           onClick: () =>
             api
               .restore(id)
               .then(() => {
                 onRemoved?.(output.path, false);
-                toast("Restored");
+                toast("Đã khôi phục");
               })
               .catch((e: Error) => toast(e.message, { tone: "error" })),
         },
@@ -82,11 +82,11 @@ export function OutputLightbox({ outputs, index, onIndex, onRemoved }: Props) {
           <>
             {output.kind !== "video" && (
               <Button variant="primary" icon={<Sparkles size={16} />} onClick={() => useInCreate(output)}>
-                Use in Create
+                Mở ở Tạo ảnh
               </Button>
             )}
             <Button variant="ghost" icon={<Trash2 size={16} />} onClick={() => remove(output)}>
-              Delete
+              Xóa
             </Button>
           </>
         );

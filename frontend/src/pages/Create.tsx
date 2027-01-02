@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertCircle,
+  ArrowRight,
   BookOpen,
   BookmarkPlus,
   Brush,
@@ -9,24 +10,40 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clapperboard,
   Columns2,
   Copy,
   CornerUpLeft,
+  Crop,
   Download,
+  FileText,
+  Flame,
+  Gem,
+  History,
+  Image as ImageIcon,
+  ImageMinus,
   ImagePlus,
   Maximize2,
   MessageSquareText,
+  MessagesSquare,
+  Monitor,
   Mountain,
   Package,
+  Palette,
   Pencil,
   Plus,
   RotateCcw,
+  RotateCw,
   Smartphone,
+  Smile,
   Sparkles,
   Square,
+  Sun,
+  Tag,
   Trash2,
   Type,
+  Wand2,
   X,
 } from "lucide-react";
 import {
@@ -40,7 +57,7 @@ import {
   type RunSummary,
   type SocialCopyLength,
   type SocialPlatform,
-  type Video3DAspect,
+  type VideoAspect,
 } from "../lib/api";
 import { useLive } from "../lib/events";
 import { timeAgo } from "../lib/format";
@@ -53,6 +70,7 @@ import { PromptBox } from "../components/composer/PromptBox";
 import { Lightbox, type LightboxItem } from "../components/media/Lightbox";
 import { IPhoneSimulator, type SocialMediaItem } from "../components/preview/IPhoneSimulator";
 import { PromptHubModal } from "../components/studio/PromptHubModal";
+import { FacebookIcon, InstagramIcon, ThreadsIcon } from "../components/ui/BrandIcons";
 import {
   AspectPopoverButton,
   CountPopoverButton,
@@ -153,22 +171,28 @@ const EXAMPLES: { icon: typeof Type; label: string; prompt: string; apply: (v: G
   },
 ];
 
-const QUICK_EDITS: { label: string; text: string }[] = [
-  { label: "Sửa lỗi chi tiết", text: "Sửa lại chi tiết bị lỗi cho tự nhiên và sắc nét hơn, giữ nguyên bố cục và phong cách cũ" },
-  { label: "Sửa chữ trong ảnh", text: "Sửa lỗi chính tả và căn chỉnh lại chữ trong ảnh cho rõ nét, giữ nguyên toàn bộ cảnh" },
-  { label: "Đổi ánh sáng", text: "Điều chỉnh ánh sáng tự nhiên, mềm và có chiều sâu hơn, giữ nguyên chủ thể" },
-  { label: "Thay nền", text: "Giữ nguyên chủ thể chính, thay nền phía sau thành " },
-  { label: "Chỉnh màu sắc", text: "Cân chỉnh lại tông màu hài hòa, tự nhiên và sang trọng hơn, giữ nguyên bố cục" },
+const QUICK_EDITS: { label: string; text: string; icon: typeof Wand2 }[] = [
+  { label: "Sửa chi tiết", text: "Sửa lại chi tiết bị lỗi cho tự nhiên và sắc nét hơn, giữ nguyên bố cục và phong cách cũ", icon: Wand2 },
+  { label: "Sửa chữ", text: "Sửa lỗi chính tả và căn chỉnh lại chữ trong ảnh cho rõ nét, giữ nguyên toàn bộ cảnh", icon: Type },
+  { label: "Ánh sáng", text: "Điều chỉnh ánh sáng tự nhiên, mềm và có chiều sâu hơn, giữ nguyên chủ thể", icon: Sun },
+  { label: "Thay nền", text: "Giữ nguyên chủ thể chính, thay nền phía sau thành ", icon: ImageMinus },
+  { label: "Chỉnh màu", text: "Cân chỉnh lại tông màu hài hòa, tự nhiên và sang trọng hơn, giữ nguyên bố cục", icon: Palette },
 ];
 
-const CAPTION_TONES = ["Tự nhiên", "Bán hàng", "Sang trọng", "Kể chuyện", "Bắt trend"];
+const CAPTION_TONES: { value: string; icon: typeof Smile }[] = [
+  { value: "Tự nhiên", icon: Smile },
+  { value: "Bán hàng", icon: Tag },
+  { value: "Sang trọng", icon: Gem },
+  { value: "Kể chuyện", icon: BookOpen },
+  { value: "Bắt trend", icon: Flame },
+];
 
 const VIDEO_ASPECTS = new Set<string>(["9:16", "3:4", "4:5", "1:1", "4:3", "16:9"]);
 const RESULT_LIMIT = 60;
 const errorToast = (e: unknown) => toast((e as Error).message, { tone: "error" });
 
-function toVideoAspect(aspect: Aspect): Video3DAspect {
-  if (VIDEO_ASPECTS.has(aspect)) return aspect as Video3DAspect;
+function toVideoAspect(aspect: Aspect): VideoAspect {
+  if (VIDEO_ASPECTS.has(aspect)) return aspect as VideoAspect;
   if (aspect === "2:3") return "3:4";
   if (aspect === "3:2") return "4:3";
   return "9:16";
@@ -752,11 +776,11 @@ export function Create() {
           ? await Promise.all(selectedRunOutputs.slice(0, 6).map((e) => outputAsset(e.output)))
           : images;
       if (!assetsToSend.length) {
-        navigate("/video3d");
+        navigate("/video");
         return;
       }
       sendToVideo(assetsToSend, prompt.trim() || caption.trim() || currentThread?.title || null, toVideoAspect(previewAspect));
-      navigate("/video3d");
+      navigate("/video");
     } catch (e) {
       errorToast(e);
     }
@@ -827,6 +851,7 @@ export function Create() {
             aria-expanded={threadPop.open}
             onClick={threadPop.toggle}
           >
+            <MessagesSquare size={13} aria-hidden="true" />
             <span className={s.threadTitle}>{currentThread ? currentThread.title : "Phiên mới"}</span>
             {currentThread && <span className={s.threadMeta}>{currentThread.runs.length} lượt</span>}
             <ChevronDown size={13} className={s.threadChevron} aria-hidden="true" />
@@ -872,7 +897,9 @@ export function Create() {
                   navigate("/activity");
                 }}
               >
-                Xem toàn bộ lịch sử →
+                <History size={13} aria-hidden="true" />
+                <span>Lịch sử</span>
+                <ArrowRight size={12} aria-hidden="true" />
               </button>
             </div>
           </Popover>
@@ -934,7 +961,7 @@ export function Create() {
                 icon={<BookOpen size={14} aria-hidden="true" />}
                 onClick={() => setPromptHubOpen(true)}
               >
-                Khám phá thư viện mẫu có ảnh (MuseAIGen · GPT-Image-2 · Civitai)
+                Khám phá kho mẫu
               </Button>
             </div>
           ) : (
@@ -972,6 +999,7 @@ export function Create() {
                           className={s.expandBtn}
                           onClick={() => setExpandedPrompts((prev) => ({ ...prev, [run.id]: !prev[run.id] }))}
                         >
+                          {isExpanded ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
                           {isExpanded ? "Thu gọn" : "Xem thêm"}
                         </button>
                       ) : (
@@ -1012,10 +1040,10 @@ export function Create() {
                           <Button size="sm" variant="secondary" icon={<RotateCcw size={12} aria-hidden="true" />} onClick={() => void retryFailedRun(run.id)}>
                             Thử lại
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => void reuseRunPrompt(detail, run.userMessage || run.name)}>
+                          <Button size="sm" variant="ghost" icon={<Pencil size={12} aria-hidden="true" />} onClick={() => void reuseRunPrompt(detail, run.userMessage || run.name)}>
                             Sửa prompt
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => navigate(`/runs/${run.id}`)}>
+                          <Button size="sm" variant="ghost" icon={<FileText size={12} aria-hidden="true" />} onClick={() => navigate(`/runs/${run.id}`)}>
                             Nhật ký
                           </Button>
                         </div>
@@ -1144,7 +1172,8 @@ export function Create() {
                     window.setTimeout(focusComposer, 20);
                   }}
                 >
-                  {item.label}
+                  <item.icon size={11} aria-hidden="true" />
+                  <span>{item.label}</span>
                 </button>
               ))}
             </div>
@@ -1232,6 +1261,7 @@ export function Create() {
               variant="primary"
               size="sm"
               className={s.generateBtn}
+              icon={activeEditTarget ? <Wand2 size={13} aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
               onClick={() => void generate()}
               loading={submitting}
               disabled={!canGenerate}
@@ -1251,9 +1281,9 @@ export function Create() {
               value={canvasView}
               onChange={setCanvasView}
               options={[
-                { value: "canvas", label: "Khung ảnh" },
-                { value: "iphone", label: "iPhone" },
-                { value: "web", label: "Web" },
+                { value: "canvas", label: "Ảnh", icon: <ImageIcon size={13} aria-hidden="true" /> },
+                { value: "iphone", label: "iPhone", icon: <Smartphone size={13} aria-hidden="true" /> },
+                { value: "web", label: "Web", icon: <Monitor size={13} aria-hidden="true" /> },
               ]}
             />
             {showSocialControls && (
@@ -1263,14 +1293,15 @@ export function Create() {
                   value={platform}
                   onChange={setPlatform}
                   options={[
-                    { value: "facebook", label: "Facebook" },
-                    { value: "instagram", label: "Instagram" },
-                    { value: "threads", label: "Threads" },
+                    { value: "facebook", label: "FB", title: "Facebook", icon: <FacebookIcon size={13} /> },
+                    { value: "instagram", label: "IG", title: "Instagram", icon: <InstagramIcon size={13} /> },
+                    { value: "threads", label: "Threads", title: "Threads", icon: <ThreadsIcon size={13} /> },
                   ]}
                 />
                 <Chip
                   selected={simulateCrop}
                   aria-pressed={simulateCrop}
+                  icon={<Crop size={13} aria-hidden="true" />}
                   onClick={() => setSimulateCrop((v) => !v)}
                   title="Mô phỏng cắt bảng tin FB 4:5 · IG/Threads 3:4"
                 >
@@ -1305,17 +1336,19 @@ export function Create() {
               size="sm"
               variant={captionOpen ? "secondary" : "ghost"}
               icon={<MessageSquareText size={14} aria-hidden="true" />}
+              title="Caption mạng xã hội"
               onClick={() => setCaptionOpen((v) => !v)}
             >
-              Caption MXH
+              Caption
             </Button>
             <Button
               size="sm"
               variant="secondary"
               icon={<Clapperboard size={14} aria-hidden="true" />}
+              title="Gửi sang Video Studio"
               onClick={() => void handleSendToVideo()}
             >
-              Tạo video →
+              Video
             </Button>
           </div>
         </header>
@@ -1378,7 +1411,7 @@ export function Create() {
                     {primaryOutput && activeEntry && (
                       <div className={s.artworkActions}>
                         <button type="button" className={s.artPill} onClick={() => lockEditTarget(activeEntry)}>
-                          <Pencil size={13} aria-hidden="true" /> Sửa ảnh này
+                          <Pencil size={13} aria-hidden="true" /> Sửa
                         </button>
                         <button
                           type="button"
@@ -1388,12 +1421,12 @@ export function Create() {
                             void openMarkEditor(primaryOutput);
                           }}
                         >
-                          <Brush size={13} aria-hidden="true" /> Khoanh lỗi
+                          <Brush size={13} aria-hidden="true" /> Khoanh
                         </button>
                         <button type="button" className={s.artPill} onClick={() => void handleSendToVideo(primaryOutput)}>
-                          <Clapperboard size={13} aria-hidden="true" /> Tạo video
+                          <Clapperboard size={13} aria-hidden="true" /> Video
                         </button>
-                        <button type="button" className={s.artPill} aria-label="Xóa ảnh" onClick={() => void trash(primaryOutput.path)}>
+                        <button type="button" className={s.artPill} aria-label="Xóa ảnh" title="Xóa ảnh" onClick={() => void trash(primaryOutput.path)}>
                           <Trash2 size={13} aria-hidden="true" />
                         </button>
                       </div>
@@ -1429,7 +1462,10 @@ export function Create() {
           {captionOpen && (
             <aside className={s.captionDrawer} aria-label="Caption bài đăng mạng xã hội">
               <div className={s.drawerHead}>
-                <strong>Caption MXH</strong>
+                <strong className={s.drawerTitleRow}>
+                  <MessageSquareText size={14} aria-hidden="true" />
+                  <span>Caption</span>
+                </strong>
                 <div className={s.drawerHeadActions}>
                   <IconButton
                     label="Xem trước trên iPhone"
@@ -1453,9 +1489,9 @@ export function Create() {
                 value={platform}
                 onChange={setPlatform}
                 options={[
-                  { value: "facebook", label: "Facebook" },
-                  { value: "instagram", label: "Instagram" },
-                  { value: "threads", label: "Threads" },
+                  { value: "facebook", label: "FB", title: "Facebook", icon: <FacebookIcon size={13} /> },
+                  { value: "instagram", label: "IG", title: "Instagram", icon: <InstagramIcon size={13} /> },
+                  { value: "threads", label: "Threads", title: "Threads", icon: <ThreadsIcon size={13} /> },
                 ]}
               />
 
@@ -1464,12 +1500,13 @@ export function Create() {
                 <div className={s.toneRow}>
                   {CAPTION_TONES.map((t) => (
                     <button
-                      key={t}
+                      key={t.value}
                       type="button"
-                      className={cx(s.tonePill, captionTone === t && s.tonePillOn)}
-                      onClick={() => setCaptionTone(t)}
+                      className={cx(s.tonePill, captionTone === t.value && s.tonePillOn)}
+                      onClick={() => setCaptionTone(t.value)}
                     >
-                      {t}
+                      <t.icon size={11} aria-hidden="true" />
+                      <span>{t.value}</span>
                     </button>
                   ))}
                 </div>
@@ -1505,13 +1542,14 @@ export function Create() {
                     <button
                       key={`${idx}-${text.slice(0, 12)}`}
                       type="button"
+                      title={`Phương án ${String.fromCharCode(65 + idx)}`}
                       className={cx(s.variantBtn, activeVariantIdx === idx && s.variantBtnOn)}
                       onClick={() => {
                         setActiveVariantIdx(idx);
                         setCaption(text);
                       }}
                     >
-                      Phương án {String.fromCharCode(65 + idx)}
+                      {String.fromCharCode(65 + idx)}
                     </button>
                   ))}
                 </div>
@@ -1521,7 +1559,7 @@ export function Create() {
                 className={cx(textareaClass, s.drawerArea)}
                 rows={6}
                 aria-label="Nội dung caption bài đăng"
-                placeholder="Viết hoặc bấm Tạo 3 phương án để AI viết caption phù hợp nền tảng…"
+                placeholder="Viết hoặc bấm 3 mẫu để AI viết caption phù hợp nền tảng…"
                 value={caption}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -1537,12 +1575,12 @@ export function Create() {
                   size="sm"
                   variant="primary"
                   loading={captionBusy}
-                  icon={<Sparkles size={14} aria-hidden="true" />}
+                  icon={<Sparkles size={13} aria-hidden="true" />}
                   onClick={() => void optimizeCaption(3)}
                 >
-                  {captionBusy ? "Đang viết…" : "Tạo 3 phương án"}
+                  {captionBusy ? "Đang viết…" : "3 mẫu"}
                 </Button>
-                <Button size="sm" variant="secondary" disabled={captionBusy} onClick={() => void optimizeCaption(1)}>
+                <Button size="sm" variant="secondary" icon={<RotateCw size={13} aria-hidden="true" />} disabled={captionBusy} onClick={() => void optimizeCaption(1)}>
                   Viết lại
                 </Button>
               </div>
@@ -1588,7 +1626,7 @@ export function Create() {
         }}
         onSendToVideo={(nextPrompt, nextAspect) => {
           sendToVideo(images, nextPrompt, nextAspect ? toVideoAspect(nextAspect) : undefined);
-          navigate("/video3d");
+          navigate("/video");
         }}
       />
 

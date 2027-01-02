@@ -1,7 +1,7 @@
 // Live state from the server-sent event stream: provider status, runs, node progress and folders.
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { api, type EndpointKind, type NodeState, type ProviderStatus, type RunDetail, type RunSummary, type Video3DProject } from "./api";
+import { api, type EndpointKind, type NodeState, type ProviderStatus, type RunDetail, type RunSummary, type VideoJob } from "./api";
 
 type NodeEvent = { runId: string; nodeId: string } & Partial<NodeState>;
 
@@ -14,7 +14,7 @@ interface LiveState {
   nodes: Record<string, Record<string, Partial<NodeState>>>;
   previews: Record<string, string>;
   folderVersion: Record<string, number>;
-  video3d: Record<string, Partial<Video3DProject>>;
+  videoJobs: Record<string, VideoJob>;
   promptsVersion: number;
   setRuns: (runs: RunSummary[]) => void;
   setProviderModalOpen: (open: boolean) => void;
@@ -30,7 +30,7 @@ export const useLive = create<LiveState>((set) => ({
   nodes: {},
   previews: {},
   folderVersion: {},
-  video3d: {},
+  videoJobs: {},
   promptsVersion: 0,
   setRuns: (list) => set({ runs: Object.fromEntries(list.map((r) => [r.id, r])) }),
   setProviderModalOpen: (open) => set({ providerModalOpen: open }),
@@ -89,11 +89,11 @@ export function startEvents() {
     const { path } = JSON.parse((e as MessageEvent).data);
     useLive.setState((s) => ({ folderVersion: { ...s.folderVersion, [path]: (s.folderVersion[path] ?? 0) + 1 } }));
   });
-  source.addEventListener("video3d", (e) => {
-    const patch: Partial<Video3DProject> & { id: string } = JSON.parse((e as MessageEvent).data);
-    if (!patch?.id) return;
+  source.addEventListener("video_job", (e) => {
+    const job: VideoJob = JSON.parse((e as MessageEvent).data);
+    if (!job?.id) return;
     useLive.setState((s) => ({
-      video3d: { ...s.video3d, [patch.id]: { ...s.video3d[patch.id], ...patch } },
+      videoJobs: { ...s.videoJobs, [job.id]: job },
     }));
   });
   source.addEventListener("prompts", () => {
@@ -105,8 +105,12 @@ export function usePromptsVersion(): number {
   return useLive((s) => s.promptsVersion);
 }
 
-export function useVideo3DLive(projectId: string | undefined): Partial<Video3DProject> | undefined {
-  return useLive((s) => (projectId ? s.video3d[projectId] : undefined));
+export function useVideoJobsLive(): Record<string, VideoJob> {
+  return useLive((s) => s.videoJobs);
+}
+
+export function useVideoJobLive(jobId: string | undefined): VideoJob | undefined {
+  return useLive((s) => (jobId ? s.videoJobs[jobId] : undefined));
 }
 
 export function useRunList(): RunSummary[] {

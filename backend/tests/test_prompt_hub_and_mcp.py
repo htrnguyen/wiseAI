@@ -104,6 +104,100 @@ class PromptHubAndMcpTests(unittest.TestCase):
         self.assertEqual(len(parsed_mcp), 1)
         self.assertEqual(parsed_mcp[0]["title"], "Perfume Hero")
 
+    def test_prompthub_public_parser_filters_and_preserves_attribution(self) -> None:
+        payload = {
+            "success": True,
+            "data": [
+                {
+                    "id": 42,
+                    "title": "暖光人像",
+                    "content": "Editorial portrait in warm window light with soft film grain and natural skin texture.",
+                    "type": "image",
+                    "category": "portrait",
+                    "tags": ["film", "portrait"],
+                    "authorName": "Artist One",
+                    "authorUsername": "artist-one",
+                    "status": "published",
+                    "isPrivate": False,
+                    "images": [
+                        {
+                            "thumb": "https://static.prompthub.xin/uploads/prompts/42_thumb.jpg?auth_key=valid",
+                            "url": "https://static.prompthub.xin/uploads/prompts/42_detail.jpg?auth_key=valid",
+                            "width": 800,
+                            "height": 1000,
+                        }
+                    ],
+                },
+                {
+                    "id": 43,
+                    "title": "Private",
+                    "content": "This private post must never be imported into the public cache.",
+                    "type": "image",
+                    "status": "published",
+                    "isPrivate": True,
+                    "featured_image": "https://static.prompthub.xin/uploads/prompts/private.jpg",
+                },
+                {
+                    "id": 44,
+                    "title": "Video",
+                    "content": "Video-only content should not be imported from the image feed.",
+                    "type": "video",
+                    "status": "published",
+                    "isPrivate": False,
+                    "featured_image": "https://static.prompthub.xin/uploads/prompts/video.jpg",
+                },
+                {
+                    "id": 45,
+                    "title": "External image URL",
+                    "content": "External image hosts are rejected for this source adapter.",
+                    "type": "image",
+                    "status": "published",
+                    "isPrivate": False,
+                    "featured_image": "https://example.com/tracker.jpg",
+                },
+            ],
+        }
+        items = prompt_hub.parse_prompthub_public(payload)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "暖光人像")
+        self.assertEqual(items[0]["preview_url"], "https://static.prompthub.xin/uploads/prompts/42_thumb.jpg?auth_key=valid")
+        self.assertEqual(items[0]["external_url"], "https://prompthub.xin/en/prompts/42")
+        self.assertIn("by artist-one", items[0]["tags"])
+        self.assertEqual(items[0]["aspect"], "4:5")
+        with self.assertRaisesRegex(ValueError, "PromptHub public sources"):
+            prompt_hub._validate_source_url("https://evil.example/api/prompts/public", kind="prompthub_public")
+
+    def test_prompthub_public_sync_is_bounded_and_paginated(self) -> None:
+        calls: list[str] = []
+
+        async def _fake_fetch(url: str, *, headers: dict[str, str] | None = None) -> str:
+            calls.append(url)
+            page = int(url.split("page=")[1].split("&", 1)[0])
+            entries = [
+                {
+                    "id": f"{page}-{index}",
+                    "title": f"Public image prompt {page}-{index}",
+                    "content": f"Editorial product still life number {page}-{index}, with soft daylight, fine grain, and careful composition.",
+                    "type": "image",
+                    "status": "published",
+                    "isPrivate": False,
+                    "images": [{"thumb": f"https://static.prompthub.xin/uploads/prompts/{page}-{index}.jpg?auth_key=ok"}],
+                }
+                for index in range(20)
+            ]
+            return json.dumps({"success": True, "data": entries, "pagination": {"hasNext": page < 3}})
+
+        with TestClient(app, base_url="http://127.0.0.1:8989") as client:
+            with patch("app.prompt_hub._read_bounded_text", side_effect=_fake_fetch):
+                response = client.post("/api/prompts/sources/prompthub-xin-gallery/sync")
+            self.assertEqual(response.status_code, 200)
+            result = response.json()
+            self.assertEqual(result["imported"], 60)
+            self.assertEqual(result["total"], 60)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([int(url.split("page=")[1].split("&", 1)[0]) for url in calls], [1, 2, 3])
+        self.assertTrue(all("limit=20&sortBy=downloads&type=image" in url for url in calls))
+
     def test_prompt_hub_crud_sync_remix_and_token_masking(self) -> None:
         with TestClient(app, base_url="http://127.0.0.1:8989") as client:
             # Built-ins seeded
@@ -415,14 +509,32 @@ class PromptHubAndMcpTests(unittest.TestCase):
                     return aigc_payload
                 if "civitai.com" in url:
                     return json.dumps(civ)
+                if "prompthub.xin" in url:
+                    return json.dumps(
+                        {
+                            "success": True,
+                            "data": [
+                                {
+                                    "id": 9001,
+                                    "title": "Public gallery sample",
+                                    "content": "Minimal skincare bottle on warm limestone with soft side light and subtle shadows.",
+                                    "type": "image",
+                                    "status": "published",
+                                    "isPrivate": False,
+                                    "images": [{"thumb": "https://static.prompthub.xin/uploads/prompts/9001.jpg?auth_key=test"}],
+                                }
+                            ],
+                            "pagination": {"hasNext": False},
+                        }
+                    )
                 return "[]"
 
             with patch("app.prompt_hub._read_bounded_text", side_effect=_fake_fetch):
                 sync_all = client.post("/api/prompts/sync-all")
             self.assertEqual(sync_all.status_code, 200)
             body = sync_all.json()
-            self.assertEqual(body["synced"], 4)
-            self.assertEqual(body["visualTotal"], 5)
+            self.assertEqual(body["synced"], 5)
+            self.assertEqual(body["visualTotal"], 6)
             self.assertEqual(body["errors"], [])
 
             # After sync-all with visual items present, should_auto_sync() is False until 24h elapses
@@ -432,8 +544,56 @@ class PromptHubAndMcpTests(unittest.TestCase):
             self.assertEqual(filtered["total"], 1)
             self.assertEqual(filtered["items"][0]["title"], "Morning Selfie Vlog Walk")
             self.assertEqual(filtered["items"][0]["mediaType"], "video")
-            self.assertEqual(filtered["visualTotal"], 5)
+            self.assertEqual(filtered["visualTotal"], 6)
             self.assertTrue(any(t["slug"] == "selfie-vlog-video" for t in filtered["topics"]))
+
+    def test_affiliate_collections_and_curated_packs(self) -> None:
+        with TestClient(app, base_url="http://127.0.0.1:8989") as client:
+            all_res = client.get("/api/prompts").json()
+            self.assertGreaterEqual(all_res["total"], 52)
+            sources = client.get("/api/prompts/sources").json()
+            builtin = next(s for s in sources if s["id"] == "builtin")
+            self.assertEqual(builtin["itemCount"], 52)
+
+            col_keys = [c["key"] for c in all_res["collections"]]
+            self.assertEqual(
+                col_keys,
+                ["affiliate", "sales", "content", "review", "beauty", "fashion", "lifestyle"],
+            )
+            for col in all_res["collections"]:
+                self.assertGreater(col["count"], 0, f"Collection {col['key']} should be non-empty")
+
+            # Video-scoped collection counts & curated video pack ordering
+            aff_vid = client.get("/api/prompts?collection=affiliate&mediaType=video").json()
+            self.assertGreaterEqual(aff_vid["total"], 6)
+            self.assertEqual(aff_vid["items"][0]["category"], "affiliate")
+            self.assertTrue(all(x["mediaType"] == "video" for x in aff_vid["items"]))
+            self.assertTrue(any(x["id"] == "tpl-aff-vid-hook-3s" for x in aff_vid["items"]))
+
+            sales_img = client.get("/api/prompts?collection=sales&mediaType=image").json()
+            self.assertGreaterEqual(sales_img["total"], 6)
+            self.assertEqual(sales_img["items"][0]["category"], "sales")
+            self.assertTrue(any(x["id"] == "tpl-sales-shopee-thumb" for x in sales_img["items"]))
+
+            content_res = client.get("/api/prompts?collection=content").json()
+            self.assertTrue(any(x["id"] == "tpl-content-carousel-cover" for x in content_res["items"]))
+
+            review_res = client.get("/api/prompts?collection=review").json()
+            self.assertTrue(any(x["id"] == "tpl-rev-texture-swatch" for x in review_res["items"]))
+
+            # MCP search supports collection filter
+            mcp_res = client.post(
+                "/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 99,
+                    "method": "tools/call",
+                    "params": {"name": "wiseai_search_prompts", "arguments": {"collection": "affiliate", "limit": 20}},
+                },
+            ).json()
+            sc = mcp_res["result"]["structuredContent"]
+            self.assertGreaterEqual(sc["total"], 6)
+            self.assertTrue(all("affiliate" in x["collections"] for x in sc["items"]))
 
     def test_db_tables_exist_cleanly(self) -> None:
         with TestClient(app, base_url="http://127.0.0.1:8989"):

@@ -85,64 +85,212 @@ def _social_set_graph() -> dict[str, Any]:
     return {"nodes": nodes, "edges": edges}
 
 
-def _video_3d_graph() -> dict[str, Any]:
-    gen_specs = [
-        ("g1", -256, "9:16", "p1"),
-        ("g2", 0, "9:16", "p2"),
-        ("g3", 256, "9:16", "p3"),
-    ]
-    nodes: list[dict[str, Any]] = [
-        {"id": "k1", "type": "kol", "position": {"x": 0, "y": -150}, "data": {"assets": [], "notes": ""}},
-        {"id": "prod1", "type": "product", "position": {"x": 0, "y": 150}, "data": {"assets": [], "notes": ""}},
-        {
-            "id": "p1",
-            "type": "promptPlan",
-            "position": {"x": 360, "y": -40},
-            "data": {
-                "prompt": "",
-                "styleFormat": DEFAULT_SOCIAL_FORMAT,
-                "count": 3,
-                "inputs": ["k1", "prod1"],
-            },
-        },
-        {
-            "id": "v1",
-            "type": "video3d",
-            "position": {"x": 1160, "y": 0},
-            "data": {
-                "prompt": "Clear 3D Studio Motion explainer breaking down the idea with hook, architecture diagram, 3-step loop, compare, chart, voiceover, and SFX.",
-                "style": "editorial",
-                "aspect": "9:16",
-                "duration": 8,
-                "fps": 24,
-                "voice": "korva:hoang_nam",
-                "bgm": "upbeat",
-                "hud": False,
-                "captions": False,
-                "inputs": ["g1", "g2", "g3"],
-                "folder": None,
-            },
-        },
-    ]
-    edges: list[dict[str, Any]] = [_edge("k1", "p1"), _edge("prod1", "p1")]
-    for gid, y, aspect, handle in gen_specs:
-        nodes.append(
+def _video_reel_graph() -> dict[str, Any]:
+    return {
+        "nodes": [
+            {"id": "k1", "type": "kol", "position": {"x": 0, "y": -140}, "data": {"assets": [], "notes": ""}},
+            {"id": "prod1", "type": "product", "position": {"x": 0, "y": 140}, "data": {"assets": [], "notes": ""}},
             {
-                "id": gid,
+                "id": "p1",
+                "type": "promptPlan",
+                "position": {"x": 340, "y": -40},
+                "data": {
+                    "prompt": "",
+                    "styleFormat": DEFAULT_SOCIAL_FORMAT,
+                    "count": 1,
+                    "inputs": ["k1", "prod1"],
+                },
+            },
+            {
+                "id": "g1",
                 "type": "generate",
-                "position": {"x": 760, "y": y},
-                "data": generate_data("", [], aspect=aspect),
-            }
-        )
-        edges.append(_edge("p1", gid, source_handle=handle))
-        edges.append(_edge(gid, "v1"))
-    return {"nodes": nodes, "edges": edges}
+                "position": {"x": 700, "y": -40},
+                "data": generate_data("", [], aspect="9:16"),
+            },
+            {
+                "id": "v1",
+                "type": "video",
+                "position": {"x": 1060, "y": -40},
+                "data": {
+                    "prompt": "Smooth cinematic handheld motion bringing the hero shot to life, natural light, subtle ambient audio.",
+                    "mode": "frames",
+                    "aspect": "9:16",
+                    "duration": 8,
+                    "model": "",
+                    "inputs": ["g1"],
+                    "folder": None,
+                },
+            },
+        ],
+        "edges": [
+            _edge("k1", "p1"),
+            _edge("prod1", "p1"),
+            _edge("p1", "g1", source_handle="p1"),
+            _edge("g1", "v1"),
+        ],
+    }
+
+
+def _ecommerce_kit_graph() -> dict[str, Any]:
+    return {
+        "nodes": [
+            {"id": "prod1", "type": "product", "position": {"x": 0, "y": 0}, "data": {"assets": [], "notes": ""}},
+            {
+                "id": "g1",
+                "type": "generate",
+                "position": {"x": 340, "y": 0},
+                "data": generate_data(
+                    "Commercial studio hero photo of the attached product on a warm minimalist travertine podium, crisp soft daylight, clean copy space, ultra sharp packaging label.",
+                    ["prod1"],
+                    aspect="1:1",
+                ),
+            },
+            {
+                "id": "b1",
+                "type": "bannerOverlay",
+                "position": {"x": 700, "y": -110},
+                "data": {
+                    "headline": "Ưu đãi ra mắt hôm nay",
+                    "subtext": "Chính hãng · Giao nhanh toàn quốc",
+                    "badge": "GIẢM 25%",
+                    "cta": "MUA NGAY",
+                    "brand": "",
+                    "position": "bottom",
+                    "theme": "promo",
+                    "inputs": ["g1"],
+                    "folder": None,
+                },
+            },
+            {
+                "id": "r1",
+                "type": "resizeCrop",
+                "position": {"x": 1060, "y": -110},
+                "data": {
+                    "ratios": ["1:1", "4:5", "16:9", "9:16"],
+                    "fit": "cover",
+                    "inputs": ["b1"],
+                    "folder": None,
+                },
+            },
+            {
+                "id": "sc1",
+                "type": "socialCopy",
+                "position": {"x": 700, "y": 170},
+                "data": {
+                    "platform": "shopee",
+                    "tone": "sales",
+                    "brief": "Viết mô tả ngắn và bài đăng bán hàng hấp dẫn cho sản phẩm trong ảnh.",
+                    "inputs": ["prod1", "g1"],
+                },
+            },
+        ],
+        "edges": [
+            _edge("prod1", "g1"),
+            _edge("g1", "b1"),
+            _edge("b1", "r1"),
+            _edge("prod1", "sc1"),
+            _edge("g1", "sc1"),
+        ],
+    }
+
+
+def _video_story_graph() -> dict[str, Any]:
+    return {
+        "nodes": [
+            {"id": "k1", "type": "kol", "position": {"x": 0, "y": -140}, "data": {"assets": [], "notes": ""}},
+            {"id": "prod1", "type": "product", "position": {"x": 0, "y": 140}, "data": {"assets": [], "notes": ""}},
+            {
+                "id": "p1",
+                "type": "promptPlan",
+                "position": {"x": 340, "y": -40},
+                "data": {
+                    "prompt": "",
+                    "styleFormat": DEFAULT_SOCIAL_FORMAT,
+                    "count": 2,
+                    "inputs": ["k1", "prod1"],
+                },
+            },
+            {
+                "id": "g1",
+                "type": "generate",
+                "position": {"x": 700, "y": -140},
+                "data": generate_data("", [], aspect="9:16"),
+            },
+            {
+                "id": "v1",
+                "type": "video",
+                "position": {"x": 1060, "y": -140},
+                "data": {
+                    "prompt": "Opening hook shot with smooth handheld push-in, natural light, authentic movement.",
+                    "mode": "frames",
+                    "aspect": "9:16",
+                    "duration": 8,
+                    "model": "",
+                    "inputs": ["g1"],
+                    "folder": None,
+                },
+            },
+            {
+                "id": "ef1",
+                "type": "extractFrame",
+                "position": {"x": 1420, "y": 100},
+                "data": {"position": "last", "inputs": ["v1"], "folder": None},
+            },
+            {
+                "id": "v2",
+                "type": "video",
+                "position": {"x": 1780, "y": 100},
+                "data": {
+                    "prompt": "Seamless continuation from the last frame: showcase the product close-up with natural smile.",
+                    "mode": "frames",
+                    "aspect": "9:16",
+                    "duration": 8,
+                    "model": "",
+                    "inputs": ["ef1"],
+                    "folder": None,
+                },
+            },
+            {
+                "id": "sv1",
+                "type": "stitchVideo",
+                "position": {"x": 2140, "y": -40},
+                "data": {"ratio": "9:16", "fps": 30, "inputs": ["v1", "v2"], "folder": None},
+            },
+            {
+                "id": "sc1",
+                "type": "socialCopy",
+                "position": {"x": 2140, "y": 240},
+                "data": {
+                    "platform": "tiktok",
+                    "tone": "sales",
+                    "brief": "Viết hook 3 giây đầu và caption TikTok ngắn gọn cho video quảng cáo 2 cảnh.",
+                    "inputs": ["prod1", "g1"],
+                },
+            },
+        ],
+        "edges": [
+            _edge("k1", "p1"),
+            _edge("prod1", "p1"),
+            _edge("p1", "g1", source_handle="p1"),
+            _edge("g1", "v1"),
+            _edge("p1", "v1", source_handle="p1"),
+            _edge("v1", "ef1"),
+            _edge("ef1", "v2"),
+            _edge("p1", "v2", source_handle="p2"),
+            _edge("v1", "sv1"),
+            _edge("v2", "sv1"),
+            _edge("prod1", "sc1"),
+            _edge("g1", "sc1"),
+        ],
+    }
 
 
 STARTERS: dict[str, tuple[str, Callable[[], dict[str, Any]]]] = {
-    "blank": ("Untitled workflow", lambda: {"nodes": [], "edges": []}),
-    "social_set": ("Social Campaign · KOL + Product", _social_set_graph),
-    "video_3d": ("3D Video Promo Reel", _video_3d_graph),
+    "blank": ("Quy trình trống", lambda: {"nodes": [], "edges": []}),
+    "social_set": ("Chiến dịch Social · KOL + Sản phẩm", _social_set_graph),
+    "ecommerce_kit": ("Bộ ảnh E-commerce · Banner + Đa kích cỡ", _ecommerce_kit_graph),
+    "video_story": ("Video Quảng cáo 16s · 2 Cảnh nối tiếp", _video_story_graph),
+    "video_reel": ("Video Reel Nhanh · 8 giây", _video_reel_graph),
     "combine": (
         "Combine two images",
         lambda: {

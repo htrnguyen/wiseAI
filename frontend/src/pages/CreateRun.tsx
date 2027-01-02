@@ -90,7 +90,7 @@ export function CreateRunView({ run }: { run: RunDetail }) {
   async function sendOutputToVideo(o: OutputImage) {
     try {
       sendToVideo([await outputAsset(o)], g?.prompt ?? null);
-      navigate("/video3d");
+      navigate("/video");
     } catch (e) {
       errorToast(e);
     }
